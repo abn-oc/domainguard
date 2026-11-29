@@ -54,6 +54,27 @@ def load_tranco(path: Path, limit: int | None = None) -> tuple[list[tuple[str, s
     return list(seen.values()), duplicates
 
 
+def load_benign_hosts(path: Path, allowed: set[str],
+                      limit: int | None = None) -> list[tuple[str, str]]:
+    """Return unique (registered_domain, host) rows from the subdomain list.
+
+    Only hosts under a domain in ``allowed`` are kept. Reverse-DNS names
+    (``.arpa``) are dropped because nobody browses to them.
+    """
+    seen: set[str] = set()
+    rows: list[tuple[str, str]] = []
+    for line in _lines(path, limit):
+        raw = line.split(",", 1)[-1].strip()
+        norm = normalize(raw)
+        if (not norm.tld or not norm.sld_label or norm.is_ip_host
+                or norm.host.endswith(".arpa")
+                or norm.registered_domain not in allowed or norm.host in seen):
+            continue
+        seen.add(norm.host)
+        rows.append((norm.registered_domain, raw))
+    return rows
+
+
 def load_phishing_links(paths: list[Path], limit: int | None = None) -> tuple[list[dict], int]:
     """Deduplicate on full normalized URL; keep one row per registered domain."""
     seen_urls: set[str] = set()
@@ -129,6 +150,11 @@ def build(n_per_class: int = config.N_PER_CLASS, seed: int = config.SEED,
     if not tranco_file.exists():
         raise FileNotFoundError("Tranco data missing; run data/download.py --tranco first")
 
+    subdomain_file = config.RAW_DIR / "tranco-subdomains.csv"
+    if not subdomain_file.exists():
+        raise FileNotFoundError(
+            "Tranco subdomain data missing; run data/download.py --tranco-subdomains first")
+
     tranco_rows, tranco_dupes = load_tranco(tranco_file, line_limit)
     tranco_domains = {row[0] for row in tranco_rows}
     tranco_map = grouped_split(tranco_rows, lambda row: row[0], len(tranco_rows), seed)
@@ -169,7 +195,17 @@ def build(n_per_class: int = config.N_PER_CLASS, seed: int = config.SEED,
         generated, lambda row: row["registered_domain"], n_per_class, seed
     )
 
+    # ---- Benign hosts for the phishing models ---------------------------
+    # Hostnames as they appear in use, with subdomains. A domain's hosts stay
+    # in that domain's split. Domains that test the DGA model are kept out of
+    # phishing training so the simulator only ever uses unseen names.
+    benign_hosts = load_benign_hosts(subdomain_file, tranco_domains, line_limit)
+    dga_held_out = {row["registered_domain"]
+                    for split in ("val", "test") for row in dga_benign_split[split]}
+
     meta = {
+        "tranco_subdomains_list_id": manifest.get("tranco_subdomains", {}).get("list_id"),
+        "benign_host_candidates": len(benign_hosts),
         "n_per_class_requested": n_per_class,
         "seed": seed,
         "smoke": smoke,
@@ -190,10 +226,15 @@ def build(n_per_class: int = config.N_PER_CLASS, seed: int = config.SEED,
         # Keep the classes balanced within each split: if the phishing source
         # has fewer unique domains than requested, use the same number of
         # benign rows rather than inventing additional malicious data.
+        excluded = dga_held_out if split == "train" else set()
+        # Hosts are sampled uniformly, so the share with a subdomain follows
+        # the list itself. Several hosts may share a registered domain.
         benign = _sample(
-            [{"raw_url": raw, "registered_domain": registered, "source": "tranco",
-              "is_free_host": 0, "label": 0}
-             for registered, _sld, raw in tranco_map[split]],
+            [{"raw_url": raw, "registered_domain": registered,
+              "source": "tranco_subdomains",
+              "is_free_host": int(is_free_hosting(registered)), "label": 0}
+             for registered, raw in benign_hosts
+             if registered in split_domains[split] and registered not in excluded],
             len(phish), seed,
         )
         phish_df = pd.DataFrame(benign + phish)
@@ -207,6 +248,7 @@ def build(n_per_class: int = config.N_PER_CLASS, seed: int = config.SEED,
         meta["actual_sizes"][split] = {
             "phish_benign": len(benign), "phish_malicious": len(phish),
             "dga_benign": len(dga_benign), "dga_malicious": len(dga_mal),
+            "phish_benign_domains": len({row["registered_domain"] for row in benign}),
         }
         print(f"  {split}: phishing {len(benign)}+{len(phish)}, DGA {len(dga_benign)}+{len(dga_mal)}")
 

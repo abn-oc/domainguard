@@ -70,6 +70,10 @@ FREE_HOSTING_DOMAINS = frozenset({
 
 # Source URLs (verified in docs/data_audit.md)
 TRANCO_META_URL = "https://tranco-list.eu/api/lists/date/latest"
+# Same list with subdomains kept; {date} is YYYYMMDD or "latest".
+TRANCO_SUBDOMAINS_META_URL = (
+    "https://tranco-list.eu/api/lists/date/{date}?subdomains=true"
+)
 PHISHING_DB_LINKS_URL = (
     "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/"
     "master/phishing-links-ACTIVE.txt"

@@ -73,15 +73,23 @@ class CharTrigram:
 
 
 def out_of_fold_scores(names: Sequence[str], n_folds: int = 5,
-                       seed: int = 42) -> list[float]:
-    """Score benign training names without ever scoring a name with itself."""
+                       seed: int = 42,
+                       groups: Sequence[str] | None = None) -> list[float]:
+    """Score benign training names without ever scoring a name with itself.
+
+    Rows that share a ``groups`` value are held out together, so a name is
+    never scored by a model that saw one of its relatives.
+    """
     names = [str(n) for n in names]
     triples_by_row = [list(_triples(name)) for name in names]
+    members: dict = {}
+    for row_index, key in enumerate(range(len(names)) if groups is None else groups):
+        members.setdefault(key, []).append(row_index)
     folds: list[list[int]] = [[] for _ in range(n_folds)]
-    order = list(range(len(names)))
+    order = list(members)
     random.Random(seed).shuffle(order)
-    for fold_index, row_index in enumerate(order):
-        folds[fold_index % n_folds].append(row_index)
+    for position, key in enumerate(order):
+        folds[position % n_folds].extend(members[key])
 
     scores = [0.0] * len(names)
     for fold_index, held_out_rows in enumerate(folds):

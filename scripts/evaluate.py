@@ -36,6 +36,7 @@ from domainguard.scanner.dns_scan import scan_log  # noqa: E402
 from domainguard.dga.evasion_generators import EVASION_FAMILIES, generate_evasion_family  # noqa: E402
 from domainguard.dga.generators import FAMILIES, load_words  # noqa: E402
 from domainguard.evasion.rewrite import KINDS, rewrite  # noqa: E402
+from domainguard.normalize import normalize  # noqa: E402
 
 METRIC_KEYS = ("precision", "recall", "f1", "auc", "fpr", "tp", "fp", "tn", "fn")
 THRESHOLDS = ("1pct", "0p1pct")
@@ -298,6 +299,39 @@ def _evasion(phish_model: dict, dga_model: dict, seed: int) -> tuple[list[dict],
     return url_rows, dga_rows, chart
 
 
+def _hostname_shapes(phish_model: dict) -> tuple[list[dict], list[dict]]:
+    """Flag rates by hostname shape, and for benign names given a new prefix."""
+    test = pd.read_pickle(config.PROCESSED_DIR / "phish_test.pkl")
+    scores = np.asarray(models.score(phish_model, test["raw_url"]))
+    norms = [normalize(url) for url in test["raw_url"]]
+    shapes = np.array([
+        "other subdomain" if n.subdomain else
+        "www only" if n.host.startswith("www.") else "no subdomain"
+        for n in norms
+    ])
+    labels = test["label"].to_numpy()
+
+    def rates(values) -> dict:
+        return {
+            f"flagged_{key}": (f"{np.mean(values >= phish_model['thresholds'][f'threshold_{key}']):.4f}"
+                               if len(values) else "-")
+            for key in THRESHOLDS
+        }
+
+    shape_rows = []
+    for label, name in ((0, "benign"), (1, "phishing")):
+        for shape in ("no subdomain", "www only", "other subdomain"):
+            mask = (labels == label) & (shapes == shape)
+            shape_rows.append({"class": name, "shape": shape, "rows": int(mask.sum()),
+                               **rates(scores[mask])})
+    bare = [norms[i].host for i in np.flatnonzero((labels == 0) & (shapes == "no subdomain"))]
+    prefix_rows = []
+    for prefix in ("", "www.", "blog.", "docs.", "en.", "login."):
+        changed = np.asarray(models.score(phish_model, [prefix + host for host in bare]))
+        prefix_rows.append({"prefix": prefix or "(none)", "rows": len(bare), **rates(changed)})
+    return shape_rows, prefix_rows
+
+
 def _scanner_evaluation(seed: int) -> dict:
     """Scan a labelled simulated log; all numbers are measured, not assumed."""
     summary = simulate(seed=seed, sample=False, n_clients=40,
@@ -414,6 +448,8 @@ def main(argv: list[str] | None = None) -> int:
     _figure_bar(config.FIGURES_DIR / "evasion_detection_rate.png",
                 list(evasion_chart), list(evasion_chart.values()),
                 "Phishing detection after rewriting (seed 42)", "Detection rate")
+    print("hostname shapes", flush=True)
+    shape_rows, prefix_rows = _hostname_shapes(models.load_model("phish_host", config.SEED))
     print("simulated DNS scanner", flush=True)
     scanner = _scanner_evaluation(config.SEED)
 
@@ -560,6 +596,17 @@ def main(argv: list[str] | None = None) -> int:
                        [[r["type"], f"{r['ranked']} / {r['clients']}",
                          f"{r['flagged_domains']} / {r['true_domains']}",
                          f"{r['domain_recall']:.4f}"] for r in scanner["by_type"]]),
+              ""]
+
+    lines += ["## 11.8 Hostname shape (phish_host, seed 42, test split)", "",
+              "Share of rows flagged. For benign rows this is the false-positive rate.", "",
+              md_table(["Class", "Shape", "Rows", "Flagged at 1pct", "Flagged at 0p1pct"],
+                       [[r["class"], r["shape"], r["rows"], r["flagged_1pct"],
+                         r["flagged_0p1pct"]] for r in shape_rows]), "",
+              "Benign test hosts without a subdomain, with a prefix added:", "",
+              md_table(["Prefix", "Rows", "Flagged at 1pct", "Flagged at 0p1pct"],
+                       [[r["prefix"], r["rows"], r["flagged_1pct"], r["flagged_0p1pct"]]
+                        for r in prefix_rows]),
               ""]
 
     lines += ["## Figures", "",

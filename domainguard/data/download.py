@@ -121,6 +121,30 @@ def download_tranco(force: bool = False, prefix: int = 1_000_000) -> None:
     _save_manifest(manifest)
 
 
+def download_tranco_subdomains(force: bool = False) -> None:
+    """Download the subdomain-keeping Tranco list dated like the main list."""
+    manifest = _load_manifest()
+    destination = config.RAW_DIR / "tranco-subdomains.csv"
+    if not _should_download(destination, force):
+        # Keep the recorded provenance: a newer list ID would describe another file.
+        if "tranco_subdomains" not in manifest:
+            raise RuntimeError(f"{destination.name} has no manifest entry; use --force")
+        return
+    created = manifest.get("tranco", {}).get("created_on")
+    date = created[:10].replace("-", "") if created else "latest"
+    metadata_url = config.TRANCO_SUBDOMAINS_META_URL.format(date=date)
+    with urlopen(Request(metadata_url, headers={"User-Agent": "DomainGuard/0.1"}), timeout=60) as response:
+        meta = json.load(response)
+    print(f"  Tranco list with subdomains {meta['list_id']}: {meta['download']}")
+    _stream(meta["download"], destination)
+    _record(
+        manifest, "tranco_subdomains", "Tranco (with subdomains)", meta["download"],
+        destination, 0, list_id=meta["list_id"], created_on=meta.get("created_on"),
+        metadata_url=metadata_url, configuration=meta.get("configuration"),
+    )
+    _save_manifest(manifest)
+
+
 def download_phishing_db(force: bool = False) -> None:
     manifest = _load_manifest()
     for name, url in (
@@ -207,6 +231,7 @@ def download_wordlist(force: bool = False) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tranco", action="store_true")
+    parser.add_argument("--tranco-subdomains", action="store_true")
     parser.add_argument("--phishing-db", action="store_true")
     parser.add_argument("--openphish", action="store_true")
     parser.add_argument("--extrahop", action="store_true")
@@ -216,13 +241,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--prefix", type=int, default=1_000_000,
                         help="Tranco prefix to download (default 1000000)")
     args = parser.parse_args(argv)
-    if not any([args.tranco, args.phishing_db, args.openphish, args.extrahop,
-                args.wordlist, args.all]):
+    if not any([args.tranco, args.tranco_subdomains, args.phishing_db,
+                args.openphish, args.extrahop, args.wordlist, args.all]):
         parser.error("choose at least one source")
 
     try:
         if args.all or args.tranco:
             download_tranco(args.force, args.prefix)
+        if args.all or args.tranco_subdomains:
+            download_tranco_subdomains(args.force)
         if args.all or args.phishing_db:
             download_phishing_db(args.force)
         if args.all or args.openphish:

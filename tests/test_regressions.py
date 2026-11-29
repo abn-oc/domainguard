@@ -22,6 +22,7 @@ from domainguard.data import build
 from domainguard.evasion.rewrite import KINDS, rewrite
 from domainguard.features import (PHISH_GROUPS, PHISH_HOST_GROUPS, FeatureExtractor,
                                   _brand_features, _brand_items)
+from domainguard.ngram import out_of_fold_scores
 from domainguard.normalize import normalize
 from scripts import evaluate, make_report
 
@@ -112,6 +113,9 @@ def test_build_smoke_reads_only_limited_lines(tmp_path, monkeypatch):
     )
     (raw / "phishing-links-ACTIVE.txt").write_text(
         "".join(f"http://phish{i}.com/login\n" for i in range(100)), encoding="utf-8"
+    )
+    (raw / "tranco-subdomains.csv").write_text(
+        "".join(f"{i},name{i}.com\n" for i in range(100)), encoding="utf-8"
     )
     monkeypatch.setattr(config, "RAW_DIR", raw)
     monkeypatch.setattr(config, "PROCESSED_DIR", processed)
@@ -320,3 +324,101 @@ def test_host_only_features_ignore_path_and_query():
     assert ablated.extract_one(bare) == ablated.extract_one(long)
     full = FeatureExtractor(PHISH_GROUPS)
     assert full.extract_one(bare) != full.extract_one(long)
+
+
+def test_benign_phishing_rows_have_subdomains_and_stay_unseen(tmp_path, monkeypatch):
+    raw = tmp_path / "raw"
+    processed = tmp_path / "processed"
+    raw.mkdir()
+    (raw / "tranco.csv").write_text(
+        "".join(f"{i},name{i}.com\n" for i in range(200)), encoding="utf-8")
+    hosts = [f"{prefix}name{i}.com" for i in range(200) for prefix in ("", "www.", "docs.")]
+    hosts += ["unlisted.org", "4.3.2.1.in-addr.arpa"]
+    (raw / "tranco-subdomains.csv").write_text(
+        "".join(f"{i},{host}\n" for i, host in enumerate(hosts)), encoding="utf-8")
+    (raw / "phishing-links-ACTIVE.txt").write_text(
+        "".join(f"http://phish{i}.com/login\n" for i in range(100)), encoding="utf-8")
+    monkeypatch.setattr(config, "RAW_DIR", raw)
+    monkeypatch.setattr(config, "PROCESSED_DIR", processed)
+    monkeypatch.setattr(config, "MANIFEST_PATH", tmp_path / "missing_manifest.json")
+
+    build.build(n_per_class=60, seed=42)
+    frames = {(prefix, split): pd.read_pickle(processed / f"{prefix}_{split}.pkl")
+              for prefix in ("phish", "dga") for split in build.SPLITS}
+    domains = {key: set(frame.registered_domain) for key, frame in frames.items()}
+    for split in build.SPLITS:
+        benign = frames[("phish", split)].query("label == 0")
+        assert len(benign) == len(frames[("phish", split)].query("label == 1"))
+        assert benign.raw_url.str.startswith("docs.").any()
+        assert benign.registered_domain.str.match(r"name\d+\.com$").all()
+    for first in build.SPLITS:
+        for second in build.SPLITS:
+            if first != second:
+                assert not domains[("phish", first)] & domains[("phish", second)]
+    trained = domains[("phish", "train")] | domains[("dga", "train")]
+    assert not trained & (domains[("phish", "test")] | domains[("dga", "test")])
+
+
+def test_grouped_ngram_folds_never_score_a_relative():
+    names = ["zzqx.one.com", "zzqx.two.com"] + [f"plain{i}.net" for i in range(20)]
+    groups = ["family", "family"] + [f"g{i}" for i in range(20)]
+    # Changing one relative must never change the other's score.
+    changed = [names[0], "zzqx.zzqx.zzqx.com", *names[2:]]
+    for seed in range(10):
+        before = out_of_fold_scores(names, seed=seed, groups=groups)
+        after = out_of_fold_scores(changed, seed=seed, groups=groups)
+        assert before[0] == after[0]
+    # Row-wise folds do leak between relatives, so the check above can fail.
+    assert any(out_of_fold_scores(names, seed=s)[0] != out_of_fold_scores(changed, seed=s)[0]
+               for s in range(10))
+    # Unique groups keep the original row-wise folds (the DGA model relies on this).
+    assert out_of_fold_scores(names) == out_of_fold_scores(names, groups=list(range(len(names))))
+
+
+def test_subdomain_download_follows_main_list_date_and_keeps_provenance(tmp_path, monkeypatch):
+    import io
+
+    from domainguard.data import download
+
+    monkeypatch.setattr(config, "ROOT", tmp_path)
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "RAW_DIR", tmp_path / "raw")
+    monkeypatch.setattr(config, "MANIFEST_PATH", tmp_path / "manifest.json")
+    config.MANIFEST_PATH.write_text(
+        json.dumps({"tranco": {"created_on": "2026-01-02T22:00:00"}}), encoding="utf-8")
+    requested = []
+
+    def fake_urlopen(request, timeout=0):
+        requested.append(request.full_url)
+        return io.BytesIO(json.dumps({"list_id": "SUB1", "download": "https://x/y"}).encode())
+
+    def fake_stream(url, destination):
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text("1,www.a.com\n", encoding="utf-8")
+
+    monkeypatch.setattr(download, "urlopen", fake_urlopen)
+    monkeypatch.setattr(download, "_stream", fake_stream)
+    download.download_tranco_subdomains()
+    assert "date/20260102?subdomains=true" in requested[0]
+    first = config.MANIFEST_PATH.read_text(encoding="utf-8")
+    assert json.loads(first)["tranco_subdomains"]["list_id"] == "SUB1"
+    download.download_tranco_subdomains()  # existing file: nothing is relabelled
+    assert len(requested) == 1
+    assert config.MANIFEST_PATH.read_text(encoding="utf-8") == first
+
+
+def test_hostname_shape_report_counts_each_shape(tmp_path, monkeypatch):
+    pd.DataFrame({
+        "raw_url": ["a.com", "www.b.com", "x.c.com", "http://y.d.com/p"],
+        "label": [0, 0, 0, 1],
+    }).to_pickle(tmp_path / "phish_test.pkl")
+    monkeypatch.setattr(config, "PROCESSED_DIR", tmp_path)
+    monkeypatch.setattr(evaluate.models, "score",
+                        lambda model, values: [0.9 if "x." in str(v) else 0.1 for v in values])
+    model = {"thresholds": {"threshold_1pct": 0.5, "threshold_0p1pct": 0.95}}
+    shapes, prefixes = evaluate._hostname_shapes(model)
+    benign = {row["shape"]: row for row in shapes if row["class"] == "benign"}
+    assert [benign[s]["rows"] for s in ("no subdomain", "www only", "other subdomain")] == [1, 1, 1]
+    assert benign["other subdomain"]["flagged_1pct"] == "1.0000"
+    assert benign["other subdomain"]["flagged_0p1pct"] == "0.0000"
+    assert [row["prefix"] for row in prefixes][:2] == ["(none)", "www."]

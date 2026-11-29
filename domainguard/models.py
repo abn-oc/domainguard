@@ -83,10 +83,15 @@ def _oof_features(name: str, train_df: pd.DataFrame, val_df: pd.DataFrame,
     test_values = test_df["raw_url"].tolist()
     norms = [normalize(value) for value in train_values]
     benign_indices = [i for i, label in enumerate(train_df["label"]) if label == 0]
-    benign_slds = [norms[i].sld_label for i in benign_indices]
+    benign_domains = [norms[i].registered_domain for i in benign_indices]
     benign_hosts = [norms[i].host for i in benign_indices]
-    oof_sld = out_of_fold_scores(benign_slds, seed=seed)
-    oof_host = out_of_fold_scores(benign_hosts, seed=seed)
+    # Several hosts can share a domain: count each domain's SLD once, and hold
+    # all of a domain's hosts out together.
+    sld_by_domain = {norms[i].registered_domain: norms[i].sld_label for i in benign_indices}
+    benign_slds = list(sld_by_domain.values())
+    oof_by_domain = dict(zip(sld_by_domain, out_of_fold_scores(benign_slds, seed=seed)))
+    oof_sld = [oof_by_domain[domain] for domain in benign_domains]
+    oof_host = out_of_fold_scores(benign_hosts, seed=seed, groups=benign_domains)
     full_sld = CharTrigram.fit(benign_slds)
     full_host = CharTrigram.fit(benign_hosts)
     sld_train = [full_sld.score(norm.sld_label) for norm in norms]
