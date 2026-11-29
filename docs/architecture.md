@@ -24,7 +24,7 @@ flowchart LR
 
 | Component | Purpose |
 |---|---|
-| `normalize.py` | One canonical parser (host, registered domain, SLD, TLD, path, query, flags). Never raises. |
+| `normalize.py` | One canonical parser (host, registered domain, SLD, TLD, path, query, flags). An unrecognised last label is treated as the suffix. Never raises. |
 | `features.py` | Fixed-order numeric features in named groups so ablations can drop a group. |
 | `ngram.py` | Add-one-smoothed character trigram score; out-of-fold for benign training rows. |
 | `models.py` | Train/save/load/score three random forests. Artifacts store feature order, thresholds and metadata sidecars. |
@@ -41,12 +41,14 @@ flowchart LR
 
 | Name | Input | Feature groups | Role |
 |---|---|---|---|
-| `phish_host` | Host-level URL features | length, charstats, keywords, brand, ngram, subdomain, flags | Primary deployed model |
+| `phish_host` | Host name only; path and query are blanked | length, charstats, keywords, brand, ngram, subdomain, flags | Primary deployed model |
 | `phish_full` | Host + path/query | all groups above plus path | Comparison model; path confound warning |
 | `dga` | Second-level label only (no TLD) | length, charstats, ngram | DGA detection and external test alignment |
 
 ## Data flow notes
 
+- The CLI and web checker pass only the hostname to the phishing models; the
+  scanner passes only the registered domain.
 - Splits are grouped by registered domain: a domain cannot appear in both train
   and test.
 - The DGA benign side is drawn from the Tranco train partition; the ExtraHop

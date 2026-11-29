@@ -12,7 +12,7 @@ under no formal licence (the repository deliberately has no LICENSE file).
 
 - Three random-forest detectors: `phish_host` (primary, host features),
   `phish_full` (host + path/query comparison), and `dga` (second-level label).
-- A reproducible data pipeline with pinned Tranco list, hashed downloads and
+- A scripted data pipeline that records the Tranco list ID and file hashes, with
   grouped 70/15/15 splits by registered domain.
 - An evaluation suite covering ablations, prevalence, leave-one-family-out DGA,
   an external real-data test, string-only evasion, and a simulated DNS scanner.
@@ -22,7 +22,11 @@ under no formal licence (the repository deliberately has no LICENSE file).
 ## Install
 
 The project was built and tested on Python 3.14.7 (Python 3.11 was not available
-in the build environment; see `docs/decisions.md`).
+in the build environment; see `docs/decisions.md`). The current results were
+produced on Python 3.14.10 on Linux.
+
+The commands below use Windows paths. On Linux or macOS, replace
+`.venv\Scripts\python.exe` with `.venv/bin/python`.
 
 ```bash
 python -m venv .venv
@@ -35,6 +39,13 @@ python -m venv .venv
 The committed sample log needs no downloaded data. Trained models are required
 for `check` and `scan`; they are produced by the training command below and are
 never committed.
+
+`check` and the web demo score **only the hostname**: a path or query never
+changes the verdict. The phishing model also flags ordinary subdomains (for
+example `docs.python.org`) as phishing; see the limits below.
+
+The sample log was built from an earlier data snapshot, so its domains are not
+guaranteed to be unseen by models you train. It is a demo, not a measurement.
 
 ```bash
 # Check one URL (exit code 1 means flagged, 0 means benign, 2 means input error)
@@ -54,22 +65,26 @@ before responding. Input is displayed defanged (`hxxp`, `[.]`).
 ## Reproduce the results
 
 ```bash
-# 1. Download and verify the public sources (writes data/manifest.json)
+# 1. Download the public sources and record hashes (writes data/manifest.json).
+#    Fetches the latest Tranco list and feeds, so numbers differ between dates.
 .venv\Scripts\python.exe -m domainguard.data.download --all
 
 # 2. Clean, dedupe and split
 .venv\Scripts\python.exe -m domainguard.data.build
 
-# 3. Train five seeds (about one hour at the default 150,000 per class)
+# 3. Train five seeds (about 30 minutes on a 12-core, 8 GB machine)
 .venv\Scripts\python.exe -m scripts.train
 
-# 4. Evaluate and regenerate docs/results.md plus figures
+# 4. Evaluate and regenerate docs/results.md plus figures (30-55 minutes on the
+#    same machine; the first published run recorded about 5.5 hours)
 .venv\Scripts\python.exe -m scripts.evaluate
 
 # 5. Verify the report exists and has all sections
 .venv\Scripts\python.exe -m scripts.make_report
 
-# All-in-one, with downloads skipped and a tiny smoke fixture
+# All-in-one, with downloads skipped and a tiny smoke fixture.
+# Warning: overwrites data/processed, the seed-42 models, docs/results.md and
+# the figures with smoke-test output.
 .venv\Scripts\python.exe -m scripts.run_all --smoke --skip-download
 
 # Unit, no-network, leakage, determinism and web tests
@@ -87,13 +102,25 @@ Full detail, including every seed, threshold and ablation, is in
 
 | Target | Measured result | Met? |
 |---|---|---|
-| Phishing F1 above 0.95 at about 1% FPR | `phish_host` F1 0.8101 ± 0.0003, FPR 0.0105 ± 0.0002 (5 seeds) | Missed |
-| DGA on unseen families at about 1% FPR | Leave-one-family-out mean recall 0.3163 (0.0011–0.9663 across 5 families), benign FPR 0.0072–0.0127; in-domain F1 0.8877 ± 0.0012 at FPR 0.0104 | Missed |
-| Evasion tests reported | 6 URL rewrites and 4 dictionary-style DGA families in `docs/results.md` §11.6 | Met |
-| CLI / scanner / web demo offline | 47 tests pass, including a network-blocked check/scan test and CSRF/web checks | Met |
+| Phishing F1 above 0.95 at about 1% FPR | `phish_host` F1 0.5793 ± 0.0007, recall 0.4115, FPR 0.0091 ± 0.0002 (5 seeds) | Missed |
+| DGA on unseen families at about 1% FPR | Leave-one-family-out mean recall 0.3006 (0.0000–0.9586 across 5 families), benign FPR 0.0064–0.0127; in-domain F1 0.8850 ± 0.0008 at FPR 0.0089 | Missed |
+| Evasion tests reported | 6 URL rewrites and 4 dictionary-style DGA families in `docs/results.md` §11.6; 3 of the rewrites cannot change the score | Met, with limits |
+| CLI / scanner / web demo offline | 54 tests pass, including a network-blocked check/scan test and CSRF/web checks | Met |
 
-The dataset snapshot is dated 2026-11-23 (Tranco list `8PW6V`). Same method,
-data snapshot dated 2026-11-23: changing the feeds changes the numbers.
+The dataset snapshot is dated 2026-11-29 (Tranco list `PY4VJ`). Changing the
+feeds changes the numbers.
+
+## Main limits
+
+- **Subdomains are read as phishing.** The benign training data holds only bare
+  registered domains. On benign test domains, `phish_host` flags all of them
+  once `blog.`, `docs.` or `en.` is prefixed, and about 20% with `www.`.
+- **Bare phishing domains are mostly missed:** about 23% are detected at the 1%
+  threshold.
+- **`phish_full` is not a fair comparison.** Its higher F1 (0.8083) comes with
+  data in which no benign row has a path or query.
+- Results published before 2026-11-29 were affected by three bugs, now fixed;
+  see `docs/decisions.md`.
 
 ## Documentation
 
@@ -105,7 +132,7 @@ data snapshot dated 2026-11-23: changing the feeds changes the numbers.
 
 ## Attribution
 
-Benign domains: [Tranco](https://tranco-list.eu/) list `8PW6V`.
+Benign domains: [Tranco](https://tranco-list.eu/) list `PY4VJ`.
 Phishing data: [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database)
 and the [OpenPhish community feed](https://openphish.com/) (academic use; not
 redistributed). External DGA test data:

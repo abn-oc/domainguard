@@ -6,11 +6,15 @@ assumptions and places where the observed world differed from the handout.
 1. **Python version.** The handout says Python 3.11. The build environment has
    Python 3.14.7 (and 3.12) but no 3.11 interpreter, so the project was built
    and tested on 3.14. `requirements.txt` is pinned to the versions that
-   passed the test suite there. No 3.11-specific behaviour is used.
+   passed the test suite there. No 3.11-specific behaviour is used. The 2026-11-29
+   results were produced on Python 3.14.10.
 2. **Tranco download URL.** The API metadata field `download` already includes
    the 1M prefix (`.../download/<id>/1000000`). Appending another `/1000000`
    returns 404. The downloader uses the field directly for the default prefix.
-   Pinned list ID: 8PW6V (2026-11-22).
+   The downloader resolves the **latest** list; it
+   does not pin an ID. The list used is recorded in `data/manifest.json` and
+   `docs/results.md`: `PY4VJ` (created 2026-11-28) for the current results,
+   `8PW6V` for the first build.
 3. **Tranco API instead of the `tranco` package.** The handout allows either.
    Direct HTTP calls to the documented API avoid an extra dependency and make
    the exact URL and list ID available for the manifest.
@@ -40,18 +44,21 @@ assumptions and places where the observed world differed from the handout.
    verifies. ExtraHop benign names are never used in training.
 9. **Simulation TLD.** DGA labels are TLD-less by design. For DNS log realism,
    simulated DGA queries append the reserved `.example` suffix. This is a log
-   formatting choice only; the DGA model still scores only the second-level
-   label.
+   formatting choice only; the DGA model scores the label before the suffix
+   (see item 20).
 10. **Check threshold.** `domainguard check` and `/check` display verdicts at
     `threshold_1pct` (the proposal's headline operating point). The DNS scanner
-    uses the stricter `threshold_0p1pct` by default, as required.
+    uses the stricter `threshold_0p1pct` by default, as required. `check` and
+    `/check` pass only the hostname to the phishing models, so a path or query
+    never affects their verdicts, including `check --model phish_full`.
 11. **Feature contributions.** `check` ranks the top five features by
     value × global forest importance. It is an approximate, global explanation,
     not a per-prediction causal attribution. SHAP remains a stretch goal.
 12. **Ablation and LOFO thresholds.** Ablated models use their own validation
     thresholds, so the reported F1/FPR change reflects a fully retrained
     model. Leave-one-family-out uses the full model's fixed validation
-    threshold, as the handout specifies.
+    threshold, as the handout specifies. Each ablation drops one group from the
+    model's own groups, so `phish_host` has no `path` row.
 13. **Word list.** `dwyl/english-words` is The Unlicense, so the file is
     committed. Words of length 3–9 are used, with brand tokens and common TLDs
     filtered out.
@@ -70,10 +77,48 @@ assumptions and places where the observed world differed from the handout.
 17. **Smoke run.** `run_all.py --smoke` reads only the first 50,000 lines of
     each raw source and uses a 2,000-row external sample drawn from the first
     100,000 ExtraHop lines. This is a pipeline check, not a result: the full
-    run uses all rows. Measured smoke runtime was 88 seconds.
+    run uses all rows. Measured smoke runtime was 88 seconds. A smoke run overwrites
+    `data/processed`, the seed-42 models, `docs/results.md` and the figures.
 18. **Simulator volume.** The committed sample log and the scanner evaluation
     use 60 malicious queries per infected client (CLI default remains 8). At the
     scanner's strict 0.1% threshold the phishing model detects bare registered
     domains poorly, so this volume is needed for the minimum-evidence rule to
     produce ranked clients. The resulting recall is reported honestly in
     `docs/results.md`.
+19. **Host-only features.** When a phishing model has no `path` group, the path
+    and query are blanked before any feature is computed, because the length,
+    character, keyword and brand groups also read them. `len_path`, `len_query`
+    and `entropy_path` are therefore always zero in `phish_host`.
+20. **Unrecognised suffixes.** For a name such as `abc.example` or `host.local`
+    the last label is treated as the suffix (the Public Suffix List default
+    rule), so the scored label is `abc` or `host`. `tld` stays empty. This
+    changed the features of 2 phishing training rows.
+21. **Percent-encoding rewrite does nothing.** The `percent` evasion transform
+    encodes a letter, and standard encoding leaves letters unchanged. Its zero
+    drop is not evidence of robustness. The code has not been changed.
+22. **Free-hosting rows.** All 13 free-hosting registered domains found in the
+    phishing sources are also in the Tranco list, so overlap removal drops them.
+    The splits contain none, and there is no separate free-host result.
+23. **Manifest after a skipped download.** If `tranco.csv` already exists and
+    `--force` is not given, the file is kept but the manifest records the latest
+    list ID, URL and download time. Use `--force`, or check the SHA-256. The code
+    has not been changed.
+24. **Corrections made 2026-11-29.** Three bugs affected earlier results:
+    - The scanner scored `example` instead of each simulated DGA name, and the
+      simulator labels omitted the suffix, so no DGA detection was counted.
+    - `phish_host` ablations added the path features back.
+    - `phish_host` read the path and query through other feature groups. No
+      benign training row has either (42.5% of phishing training rows do). In a
+      one-off check of the old seed-42 model, adding `/index.html` to benign
+      test domains raised the false-positive rate to 100%.
+
+    | Measure (1% threshold unless noted) | First published (`8PW6V`) | Re-run before fixes (`PY4VJ`) | After fixes (`PY4VJ`) |
+    |---|---|---|---|
+    | `phish_host` F1 | 0.8101 | 0.8107 | 0.5793 |
+    | `phish_host` recall | 0.6879 | 0.6877 | 0.4115 |
+    | Scanner infected clients ranked (of 20) | 10 | 9 | 19 |
+    | Scanner DGA-infected clients ranked (of 10) | not reported | 0 | 10 |
+    | Scanner domain recall | 0.0395 | 0.0412 | 0.3538 |
+
+    `docs/results.md` for the corrected run was generated from commit `bca2524`,
+    which contains the fixes.

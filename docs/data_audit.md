@@ -4,13 +4,22 @@ Audit performed 2026-11-24. URLs and terms were checked by web search and by
 actually downloading the files; hashes, sizes and row counts come from
 `data/manifest.json`, which is written by `domainguard.data.download`.
 
+The files were downloaded again on 2026-11-29 and the figures below describe
+that snapshot. Terms, licences and the unavailable historical list were not
+re-checked on that date.
+
 ## Tranco (benign)
 
 - Metadata URL: <https://tranco-list.eu/api/lists/date/latest>
-- Download URL: <https://tranco-list.eu/download/8PW6V/1000000>
-- Pinned list ID: **8PW6V**, created 2026-11-22T22:00:01 UTC.
-- Size: 22,689,419 bytes; 1,000,000 rows; SHA-256 begins `e809da9d6763`.
+- Download URL: <https://tranco-list.eu/download/PY4VJ/1000000>
+- List ID used: **PY4VJ**, created 2026-11-28T22:00:02 UTC. The downloader
+  takes the latest list rather than a pinned one.
+- Size: 22,693,391 bytes; 1,000,000 rows; SHA-256 begins `48b346214946`.
 - Format verified: `rank,domain` CSV, no header, bare registrable domains.
+- Limitation: benign phishing-model rows therefore have no subdomain, path,
+  query, port or userinfo. In the training split 24.2% of phishing rows have a
+  subdomain and 42.5% a path or query. Models can learn these differences
+  instead of phishing; see `docs/security_analysis.md`.
 - Terms: the site is a research service; it states no single licence for the
   combined list and credits upstream providers (CrUX CC BY 4.0/CC BY-SA 4.0
   depending on source, Majestic CC BY 3.0, Cloudflare Radar CC BY-NC 4.0,
@@ -36,13 +45,13 @@ actually downloading the files; hashes, sizes and row counts come from
   Per the handout we did not substitute another source; the two ACTIVE files
   are used instead and the shortfall is recorded in `docs/results.md`.
 - Known label noise: some entries are phishing pages on compromised or free
-  hosts. Free-host rows are flagged in the data and reported separately.
+  hosts. The build flags free-host rows, but overlap removal leaves none (see below).
 
 ## OpenPhish community feed (optional phishing source)
 
 - Feed URL: <https://openphish.com/feed.txt> (verified reachable).
-- Size: 14,762 bytes; 300 rows (a rolling ~12-hour window, not a sample of all
-  phishing). SHA-256 begins `5711deadfde6`.
+- Size: 16,050 bytes; 300 rows (a rolling ~12-hour window, not a sample of all
+  phishing). SHA-256 begins `2926babf5818`.
 - Terms read: <https://www.openphish.com/terms.html>. Free services are for
   personal, academic or independent research that does not support business
   operations. Redistribution and commercial use are prohibited without written
@@ -71,7 +80,9 @@ actually downloading the files; hashes, sizes and row counts come from
 - URL: <https://raw.githubusercontent.com/dwyl/english-words/master/words_alpha.txt>
 - License: **The Unlicense**, <https://github.com/dwyl/english-words/blob/master/LICENSE.md>.
   Redistribution is permitted, so `domainguard/dga/wordlist.txt` is committed.
-- Size: 4,234,910 bytes.
+- Size: 4,234,910 bytes as first downloaded. The committed file is 3,864,805
+  bytes with 370,105 lines; the difference is one byte per line, consistent with
+  line-ending conversion.
 
 ## Offline suffix list
 
@@ -84,8 +95,10 @@ actually downloading the files; hashes, sizes and row counts come from
 `domainguard/config.py` lists documented platform domains from providers' own
 product pages: Google Blogger/Sites, Wix, Weebly, WordPress.com, GitHub Pages,
 Netlify, Vercel, Squarespace, Webflow and 000webhost. It is a curated,
-incomplete list, not an authoritative feed; results with and without these
-rows are reported separately.
+incomplete list, not an authoritative feed. All 13 of these registered domains
+that appear in the phishing sources are also in the Tranco list, so overlap
+removal drops them. The splits contain no free-host rows and no separate result
+is reported.
 
 ## Sources deliberately not used
 
