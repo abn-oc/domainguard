@@ -100,8 +100,16 @@ def normalize(raw: str) -> Normalized:
             if sld_label and tld:
                 registered_domain = f"{sld_label}.{tld}"
                 subdomain = ext.subdomain or ""
+            elif not tld and "." in host and host.split(".")[-2]:
+                # Unrecognised suffix (.example, .local, ...): apply the Public
+                # Suffix List default rule and treat the last label as the
+                # suffix. ``tld`` stays empty to mark it as unrecognised.
+                labels = host.split(".")
+                sld_label = labels[-2]
+                registered_domain = ".".join(labels[-2:])
+                subdomain = ".".join(labels[:-2])
             else:
-                # Unknown or private suffix: use the whole host as the group key.
+                # Single label or bare public suffix: use the whole host.
                 registered_domain = host
                 sld_label = sld_label or host.split(".")[0]
         except Exception:  # defensive: tldextract must never break scoring

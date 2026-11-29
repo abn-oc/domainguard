@@ -54,8 +54,9 @@ KEYWORD_TO_FEATURE = {
     "pay": "kw_pay",
 }
 
-# Free-hosting / site-builder platforms. Kept, but reported separately because
-# phishing pages on these hosts can have a legitimate-looking registered domain.
+# Free-hosting / site-builder platforms, flagged because phishing pages on these
+# hosts can have a legitimate-looking registered domain. In practice Tranco
+# overlap removal drops them (docs/decisions.md, item 22).
 # Source: providers' own product pages (blogspot.google.com, wix.com,
 # weebly.com, wordpress.com, github.com/features/pages, netlify.com,
 # vercel.com, squarespace.com, webflow.com, 000webhost.com). Recorded in

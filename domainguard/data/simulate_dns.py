@@ -69,14 +69,16 @@ def simulate(seed: int = config.SEED, out_dir: Path | None = None,
                 queries.append(name)
         malicious: list[str] = []
         if client_type == "infected_dga":
-            malicious = rng.sample(malicious_dga, min(malicious_per_client, len(malicious_dga)))
-            queries.extend(f"{name}.example" for name in malicious)
+            names = rng.sample(malicious_dga, min(malicious_per_client, len(malicious_dga)))
+            malicious = [f"{name}.example" for name in names]
+            queries.extend(malicious)
         elif client_type == "infected_phish":
             malicious = rng.sample(malicious_phish, min(malicious_per_client, len(malicious_phish)))
             queries.extend(malicious)
         rng.shuffle(queries)
+        may_fail = set(malicious) if client_type == "infected_dga" else set()
         for query in queries:
-            rcode = "NXDOMAIN" if query.split(".")[0] in malicious and rng.random() < 0.3 else "NOERROR"
+            rcode = "NXDOMAIN" if query in may_fail and rng.random() < 0.3 else "NOERROR"
             timestamp += 0.1
             lines.append(f"{timestamp:.1f}\t{client_ip}\t{query}\t{rcode}")
         label = "infected" if client_type.startswith("infected") else "benign"

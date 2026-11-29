@@ -11,6 +11,7 @@ import json
 import math
 import re
 from collections import Counter
+from dataclasses import replace
 from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
@@ -169,6 +170,10 @@ class FeatureExtractor:
                     host_score: float | None = None,
                     norm: Normalized | None = None) -> list[float]:
         norm = norm if norm is not None else normalize(raw)
+        if "path" not in self.groups:
+            # A host-only model must not see the path or query through any
+            # group (length, charstats, keywords and brand also read them).
+            norm = replace(norm, path="", query="")
         sld = norm.sld_label.lower()
         host = norm.host.lower()
         vals: dict[str, float] = {

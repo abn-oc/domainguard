@@ -36,7 +36,6 @@ from domainguard.scanner.dns_scan import scan_log  # noqa: E402
 from domainguard.dga.evasion_generators import EVASION_FAMILIES, generate_evasion_family  # noqa: E402
 from domainguard.dga.generators import FAMILIES, load_words  # noqa: E402
 from domainguard.evasion.rewrite import KINDS, rewrite  # noqa: E402
-from domainguard.features import DGA_FEATURES, PHISH_FEATURES  # noqa: E402
 
 METRIC_KEYS = ("precision", "recall", "f1", "auc", "fpr", "tp", "fp", "tn", "fn")
 THRESHOLDS = ("1pct", "0p1pct")
@@ -141,15 +140,15 @@ def _ablations(seed: int) -> tuple[list[dict], dict]:
     rows = []
     chart = {}
     for name in ("phish_host", "dga"):
-        table = PHISH_FEATURES if name.startswith("phish") else DGA_FEATURES
         full_model = models.load_model(name, seed)
+        model_groups = tuple(full_model["groups"])
         prefix = "phish" if name.startswith("phish") else "dga"
         test_df = pd.read_pickle(config.PROCESSED_DIR / f"{prefix}_test.pkl")
         full_scores = models.score(full_model, test_df["raw_url"] if name.startswith("phish") else test_df["domain"])
         full_metrics = metrics(test_df["label"], full_scores,
                                full_model["thresholds"]["threshold_1pct"])
-        for group in table:
-            groups = tuple(g for g in table if g != group)
+        for group in model_groups:
+            groups = tuple(g for g in model_groups if g != group)
             result = models.train_model(name, seed, groups=groups, save=False)
             scores = result["artifact"]["forest"].predict_proba(result["x_test"])[:, 1]
             ablated = metrics(result["test_labels"], scores,
@@ -305,11 +304,15 @@ def _scanner_evaluation(seed: int) -> dict:
                        malicious_per_client=60)
     label_path = Path(summary["labels"])
     labels: dict[str, str] = {}
-    truth_domains: set[str] = set()
+    types: dict[str, str] = {}
+    truth_by_type: dict[str, set[str]] = {"infected_dga": set(), "infected_phish": set()}
     with label_path.open(encoding="utf-8", newline="") as handle:
         for row in csv.DictReader(handle):
             labels[row["client"]] = row["label"]
-            truth_domains.update(row["malicious_domains"].split())
+            types[row["client"]] = row["client_type"]
+            if row["client_type"] in truth_by_type:
+                truth_by_type[row["client_type"]].update(row["malicious_domains"].split())
+    truth_domains = set().union(*truth_by_type.values())
     report = scan_log(Path(summary["log"]), min_flags=3)
     ranked = {row["client"] for row in report["ranked_clients"]}
     expected = {client for client, label in labels.items() if label == "infected"}
@@ -322,7 +325,17 @@ def _scanner_evaluation(seed: int) -> dict:
     flagged = set(report["flagged_domains"])
     domain_precision = len(flagged & truth_domains) / len(flagged) if flagged else 0.0
     domain_recall = len(flagged & truth_domains) / len(truth_domains) if truth_domains else 0.0
+    by_type = []
+    for client_type, truth in truth_by_type.items():
+        members = {client for client, kind in types.items() if kind == client_type}
+        by_type.append({
+            "type": client_type, "clients": len(members),
+            "ranked": len(ranked & members), "true_domains": len(truth),
+            "flagged_domains": len(flagged & truth),
+            "domain_recall": len(flagged & truth) / len(truth) if truth else 0.0,
+        })
     return {
+        "by_type": by_type,
         "clients": len(labels), "infected_clients": len(expected),
         "ranked_clients": len(ranked), "client_tp": tp, "client_fp": fp,
         "client_fn": fn, "client_tn": tn,
@@ -540,7 +553,14 @@ def main(argv: list[str] | None = None) -> int:
                    f"{scanner['flagged_domains']} / {scanner['true_malicious_domains']}"],
                   ["Domain precision", f"{scanner['domain_precision']:.4f}"],
                   ["Domain recall", f"{scanner['domain_recall']:.4f}"],
-              ]), ""]
+              ]), "",
+              "By infection type:", "",
+              md_table(["Client type", "Clients ranked", "Malicious domains flagged",
+                        "Domain recall"],
+                       [[r["type"], f"{r['ranked']} / {r['clients']}",
+                         f"{r['flagged_domains']} / {r['true_domains']}",
+                         f"{r['domain_recall']:.4f}"] for r in scanner["by_type"]]),
+              ""]
 
     lines += ["## Figures", "",
               "- [ROC curves](figures/roc.png)",

@@ -20,7 +20,8 @@ import pytest
 from domainguard import cli, config
 from domainguard.data import build
 from domainguard.evasion.rewrite import KINDS, rewrite
-from domainguard.features import _brand_features, _brand_items
+from domainguard.features import (PHISH_GROUPS, PHISH_HOST_GROUPS, FeatureExtractor,
+                                  _brand_features, _brand_items)
 from domainguard.normalize import normalize
 from scripts import evaluate, make_report
 
@@ -212,3 +213,110 @@ def test_scanner_uses_strict_threshold_even_when_1pct_is_low(tmp_path, monkeypat
     report = dns_scan.scan_log(log, min_flags=1)
     assert report["thresholds"]["threshold_key"] == "threshold_0p1pct"
     assert report["ranked_clients"] == []  # 0.5 clears 1% but not 0.1%
+
+
+@pytest.mark.parametrize("host,sld,registered,subdomain", [
+    ("qzxkvj.example", "qzxkvj", "qzxkvj.example", ""),
+    ("a.b.qzxkvj.local", "qzxkvj", "qzxkvj.local", "a.b"),
+    ("localhost", "localhost", "localhost", ""),
+])
+def test_unrecognised_suffix_is_not_the_scored_label(host, sld, registered, subdomain):
+    norm = normalize(host)
+    assert (norm.sld_label, norm.registered_domain, norm.subdomain) == (sld, registered, subdomain)
+    assert norm.tld == ""
+
+
+def test_scanner_gives_dga_model_the_name_not_the_suffix(tmp_path, monkeypatch):
+    from domainguard.scanner import dns_scan
+
+    log = tmp_path / "dns.log"
+    log.write_text(
+        "#fields\tts\tid.orig_h\tquery\trcode_name\n"
+        "1\t10.0.0.1\tqzxkvj.example\tNOERROR\n"
+        "2\t10.0.0.1\twpfhbn.example\tNOERROR\n",
+        encoding="utf-8",
+    )
+    seen: dict[str, list] = {}
+
+    def load(name):
+        return {"name": name, "thresholds": {"threshold_0p1pct": 0.5}}
+
+    def score(model, values):
+        seen[model["name"]] = list(values)
+        return [0.0] * len(values)
+
+    monkeypatch.setattr(dns_scan.models, "load_model", load)
+    monkeypatch.setattr(dns_scan.models, "score", score)
+    dns_scan.scan_log(log)
+    assert sorted(seen["dga"]) == ["qzxkvj", "wpfhbn"]
+
+
+def test_simulator_labels_match_the_domains_the_scanner_reports(tmp_path, monkeypatch):
+    from domainguard.data import simulate_dns
+
+    def frame(rows):
+        return pd.DataFrame(rows, columns=["domain", "registered_domain", "label"])
+
+    phish_test = frame([(None, f"good{i}.com", 0) for i in range(30)]
+                       + [(None, f"bad{i}.com", 1) for i in range(10)])
+    dga_test = frame([(f"fine{i}", f"fine{i}.com", 0) for i in range(30)]
+                     + [(f"qzx{i}", f"qzx{i}", 1) for i in range(10)])
+    for prefix in ("phish", "dga"):
+        frame([("seen", "seen.com", 0)]).to_pickle(tmp_path / f"{prefix}_train.pkl")
+    monkeypatch.setattr(config, "PROCESSED_DIR", tmp_path)
+    monkeypatch.setattr(simulate_dns, "_test_rows", lambda: (phish_test, dga_test))
+
+    summary = simulate_dns.simulate(out_dir=tmp_path / "sim", n_clients=4)
+    logged: dict[str, set] = {}
+    for line in Path(summary["log"]).read_text(encoding="utf-8").splitlines()[2:]:
+        _ts, client, query, _rcode = line.split("\t")
+        logged.setdefault(client, set()).add(normalize(query).registered_domain)
+    labels = pd.read_csv(summary["labels"]).fillna("")
+    infected = labels[labels.label == "infected"]
+    assert set(infected.client_type) == {"infected_dga", "infected_phish"}
+    for row in infected.itertuples():
+        truth = set(row.malicious_domains.split())
+        assert truth and truth <= logged[row.client]
+
+
+def test_ablations_use_only_the_groups_of_each_model(tmp_path, monkeypatch):
+    model_groups = {"phish_host": ("length", "ngram", "flags"), "dga": ("length", "ngram")}
+    trained: list[tuple[str, tuple[str, ...]]] = []
+    frame = pd.DataFrame({"raw_url": ["a.com", "b.com"], "domain": ["a", "b"], "label": [0, 1]})
+    for prefix in ("phish", "dga"):
+        frame.to_pickle(tmp_path / f"{prefix}_test.pkl")
+    monkeypatch.setattr(config, "PROCESSED_DIR", tmp_path)
+    thresholds = {"threshold_1pct": 0.5}
+
+    class Forest:
+        def predict_proba(self, x):
+            return np.array([[0.9, 0.1], [0.1, 0.9]])
+
+    def train(name, seed, groups, save):
+        trained.append((name, groups))
+        return {"artifact": {"forest": Forest(), "thresholds": thresholds},
+                "x_test": None, "test_labels": frame.label.to_numpy()}
+
+    monkeypatch.setattr(evaluate.models, "load_model",
+                        lambda name, seed: {"groups": model_groups[name], "thresholds": thresholds})
+    monkeypatch.setattr(evaluate.models, "score", lambda model, values: np.array([0.1, 0.9]))
+    monkeypatch.setattr(evaluate.models, "train_model", train)
+
+    rows, _chart = evaluate._ablations(42)
+    for name, groups in model_groups.items():
+        dropped = [row["dropped"] for row in rows if row["model"] == name]
+        assert dropped == list(groups)
+        for group, (_name, used) in zip(dropped, [t for t in trained if t[0] == name]):
+            assert used == tuple(g for g in groups if g != group)
+
+
+def test_host_only_features_ignore_path_and_query():
+    bare = "http://shop.example.com"
+    long = bare + "/paypal/login/verify.php?account=1&update=bank"
+    host = FeatureExtractor(PHISH_HOST_GROUPS)
+    assert host.extract_one(bare) == host.extract_one(long)
+    # Dropping one group (as the ablations do) must stay host-only.
+    ablated = FeatureExtractor(tuple(g for g in PHISH_HOST_GROUPS if g != "length"))
+    assert ablated.extract_one(bare) == ablated.extract_one(long)
+    full = FeatureExtractor(PHISH_GROUPS)
+    assert full.extract_one(bare) != full.extract_one(long)
