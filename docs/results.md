@@ -1,12 +1,12 @@
 # DomainGuard results
 
-Generated 2026-11-29T16:28:58.247245+00:00 by `scripts/evaluate.py`.
+Generated 2026-11-29T22:08:47.463875+00:00 by `scripts/evaluate.py`.
 
 ## Run metadata
 
 | Item | Value |
 |---|---|
-| Git commit | ac99e3b302efb223bcdabeb258276b58cee7763b |
+| Git commit | 9bc27f08506a878fd34804b8756c872969fc7f25 |
 | Data manifest SHA-256 | fb6debcc14affaa8ab51dc65838db76e8f06cda9c347bdc7c7f677086af30734 |
 | Tranco list ID | PY4VJ |
 | Manifest download dates | extrahop: 2026-11-29, openphish: 2026-11-29, phishing_db_domains: 2026-11-29, phishing_db_links: 2026-11-29, tranco: 2026-11-29 |
@@ -15,7 +15,7 @@ Generated 2026-11-29T16:28:58.247245+00:00 by `scripts/evaluate.py`.
 | pandas | 3.1.1 |
 | numpy | 2.5.5 |
 | Seeds | 42, 43, 44, 45, 46 |
-| Runtime (seconds) | 2017.9 |
+| Runtime (seconds) | 1826.8 |
 | Dataset sizes | {"test": {"dga_benign": 22500, "dga_malicious": 22500, "phish_benign": 22500, "phish_benign_domains": 19136, "phish_malicious": 22500}, "train": {"dga_benign": 105000, "dga_malicious": 105000, "phish_benign": 105000, "phish_benign_domains": 88837, "phish_malicious": 105000}, "val": {"dga_benign": 22500, "dga_malicious": 22500, "phish_benign": 22500, "phish_benign_domains": 19671, "phish_malicious": 22500}} |
 | Phishing overlap removed | 4337 |
 | DGA collisions discarded | 0 |
@@ -170,25 +170,41 @@ Detection rate uses the 1% threshold of `phish_host` (seed 42).
 
 ## 11.7 Scanner on simulated DNS traffic
 
-Measured on a labelled simulated log generated from the test partition (`simulate_dns.py`, fixed seed). Scanner uses the strict 0.1% thresholds; NXDOMAIN is display-only. These are simulated-traffic numbers, not real-world accuracy.
+Measured on a labelled simulated log generated from the test partition (`simulate_dns.py`, fixed seed). Scanner uses the strict 0.1% thresholds; NXDOMAIN is display-only. These are simulated-traffic numbers, not real-world accuracy. The first three tables describe the scanner as it runs: the phishing model scores each queried hostname.
 
 | Metric | Value |
 |---|---|
 | Clients / infected clients | 40 / 20 |
-| Ranked clients (min flags = 3) | 19 |
-| Client TP / FP / FN / TN | 19 / 0 / 1 / 20 |
+| Ranked clients (min flags = 3) | 20 |
+| Client TP / FP / FN / TN | 20 / 0 / 0 / 20 |
 | Client precision | 1.0000 |
-| Client recall | 0.9500 |
-| Flagged / true malicious domains | 415 / 1183 |
-| Domain precision | 0.9928 |
-| Domain recall | 0.3483 |
+| Client recall | 1.0000 |
+| Flagged / true malicious domains | 444 / 1190 |
+| Domain precision | 0.9932 |
+| Domain recall | 0.3706 |
+| Benign domains flagged | 3 / 967 |
 
 By infection type:
 
 | Client type | Clients ranked | Malicious domains flagged | Domain recall |
 |---|---|---|---|
-| infected_dga | 10 / 10 | 360 / 590 | 0.6102 |
-| infected_phish | 9 / 10 | 52 / 593 | 0.0877 |
+| infected_dga | 10 / 10 | 366 / 594 | 0.6162 |
+| infected_phish | 10 / 10 | 75 / 596 | 0.1258 |
+
+Benign hostnames flagged by the phishing model, by kind. Synthetic `cdn-` prefixes are added by the simulator's CDN-heavy clients; other subdomains come from the test hostnames.
+
+| Benign hostname kind | Hostnames | Flagged | Rate |
+|---|---|---|---|
+| bare or www | 750 | 1 | 0.0013 |
+| subdomain from the test data | 91 | 0 | 0.0000 |
+| synthetic cdn- prefix | 154 | 2 | 0.0130 |
+
+Same log, phishing model given full hostnames (the scanner's behaviour) or registered domains only:
+
+| Phishing model input | Infected clients ranked | Benign clients ranked | DGA domains flagged | Phishing domains flagged | Benign domains flagged |
+|---|---|---|---|---|---|
+| full hostname | 20 / 20 | 0 / 20 | 366 / 594 | 75 / 596 | 3 / 967 |
+| registered domain | 20 / 20 | 0 / 20 | 366 / 594 | 50 / 596 | 1 / 967 |
 
 ## 11.8 Hostname shape (phish_host, seed 42, test split)
 

@@ -33,8 +33,8 @@ flowchart LR
 | `dga/evasion_generators.py` | Evaluation-only string recipes. |
 | `data/download.py` | Idempotent source downloads with a manifest (URL, time, size, SHA-256, rows, commit dates). |
 | `data/build.py` | Cleaning, Tranco overlap removal, free-host flags, grouped 70/15/15 splits. |
-| `data/simulate_dns.py` | Labelled Zeek TSV log built only from held-out test domains. |
-| `scanner/` | Streaming Zeek TSV/JSON and CSV parsers; client ranking with a minimum-evidence rule. |
+| `data/simulate_dns.py` | Labelled Zeek TSV log built only from held-out test hostnames and DGA names. |
+| `scanner/` | Streaming Zeek TSV/JSON and CSV parsers; hostname scoring and client ranking with a minimum-evidence rule. |
 | `web/` | Two-page Flask demo with CSRF tokens and a 20 MB upload cap. |
 
 ## Models
@@ -49,8 +49,11 @@ flowchart LR
 
 - Benign rows for the phishing models are hostnames from the Tranco list that
   keeps subdomains. The DGA benign side uses labels from the main Tranco list.
-- The CLI and web checker pass only the hostname to the phishing models; the
-  scanner passes only the registered domain.
+- The CLI, web checker and scanner pass the hostname to the phishing models.
+  The scanner gives the DGA model each registered domain's label and counts each
+  flagged registered domain once per client.
+- Scoring runs in batches of 10,000 values, so memory does not grow with the
+  size of a log.
 - Splits are grouped by registered domain: a domain cannot appear in both train
   and test.
 - The DGA benign side is drawn from the Tranco train partition; the ExtraHop

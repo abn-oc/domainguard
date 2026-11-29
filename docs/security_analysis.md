@@ -12,9 +12,11 @@ random forests. It never resolves, fetches, or contacts a scored name. A unit
 test patches sockets and HTTP libraries and confirms the check and scan paths
 work with all network access blocked.
 
-The DNS scanner applies two detectors to each unique registered domain and
-ranks a client only after at least three flagged domains (the default
-`--min-flags`). NXDOMAIN rate is displayed but is never a feature, never part of
+The DNS scanner gives the phishing model each queried hostname and the DGA
+model each registered domain's label. A registered domain counts as flagged for
+a client when the DGA model flags it or the phishing model flags a hostname
+under it that the client queried. A client is ranked only after at least three
+flagged domains (the default `--min-flags`). NXDOMAIN rate is displayed but is never a feature, never part of
 ranking, and never part of an accuracy number.
 
 ## Targets: measured, met or missed
@@ -26,7 +28,7 @@ The table is filled from `docs/results.md` after the full multi-seed run.
 | Phishing F1 above 0.95 at about 1% FPR | `phish_host` F1 0.3965 ± 0.0017, recall 0.2497 at test FPR 0.0097 ± 0.0002 (5 seeds) | Missed |
 | DGA works on unseen families at about 1% FPR | Leave-one-family-out mean recall 0.3006 (rand_alnum 0.3615, hex 0.1816, cv_pronounceable 0.0000, sparse_digits 0.9586, dict_join 0.0013); benign FPR 0.0064–0.0127 | Missed |
 | Evasion tests reported honestly | 6 URL rewrites and 4 dictionary-style DGA families reported in §11.6; 3 of the rewrites cannot change the score | Met, with limits |
-| CLI, DNS scanner and web demo run offline | 58 tests pass, including sockets and HTTP blocked during check/scan; web demo binds 127.0.0.1 with debug off | Met |
+| CLI, DNS scanner and web demo run offline | 64 tests pass, including sockets and HTTP blocked during check/scan; web demo binds 127.0.0.1 with debug off | Met |
 
 ## What does not work
 
@@ -61,16 +63,19 @@ The table is filled from `docs/results.md` after the full multi-seed run.
   `subdomain` (0.2625 to 0.4750), `hyphen` (to 0.3790) and `homoglyph` (to
   0.3020) all increased detection, so none of them evaded the model.
 - **The scanner is much weaker on phishing than on DGAs.** On the simulated log
-  it ranked 19 of 20 infected clients and no benign client. It flagged 61% of
-  DGA domains (10 of 10 clients) but only 9% of phishing domains (9 of 10
-  clients). It scores registered domains only, discarding any subdomain the
-  phishing model could use. Each infected client made 60 malicious queries;
-  fewer queries would rank fewer clients.
+  it ranked all 20 infected clients and no benign client. It flagged 62% of DGA
+  domains but only 13% of phishing domains (75 of 596). Scoring full hostnames
+  instead of registered domains raised that from 50 to 75, and benign domains
+  flagged from 1 to 3 of 967. Of the benign hostnames, 1 of 750 bare or `www`
+  names, none of 91 real test subdomains and 2 of 154 names with the
+  simulator's random `cdn-` prefix were flagged. Each infected client made 60
+  malicious queries, so every one of them was ranked under both kinds of
+  scoring; fewer queries would rank fewer clients.
 - **Simulated traffic is not real traffic.** The DNS log is generated from the
-  held-out test partition with a fixed set of client archetypes. Its benign names
-  are scored as bare registered domains, so it does not measure false positives
-  on subdomains. These results say nothing about real networks, encrypted DNS,
-  resolver behaviour, or genuine infection prevalence.
+  held-out test partition with a fixed set of client archetypes. Its `cdn-`
+  prefixes are random strings, not real CDN names. These results say nothing
+  about real networks, encrypted DNS, resolver behaviour, or genuine infection
+  prevalence.
 - **No attribution.** Feature contributions shown by `check` are value × global
   forest importance. They are approximate global explanations, not per-prediction
   causal reasons.

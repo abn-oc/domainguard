@@ -107,7 +107,7 @@ Full detail, including every seed, threshold and ablation, is in
 | Phishing F1 above 0.95 at about 1% FPR | `phish_host` F1 0.3965 ± 0.0017, recall 0.2497, FPR 0.0097 ± 0.0002 (5 seeds) | Missed |
 | DGA on unseen families at about 1% FPR | Leave-one-family-out mean recall 0.3006 (0.0000–0.9586 across 5 families), benign FPR 0.0064–0.0127; in-domain F1 0.8850 ± 0.0008 at FPR 0.0089 | Missed |
 | Evasion tests reported | 6 URL rewrites and 4 dictionary-style DGA families in `docs/results.md` §11.6; 3 of the rewrites cannot change the score | Met, with limits |
-| CLI / scanner / web demo offline | 58 tests pass, including a network-blocked check/scan test and CSRF/web checks | Met |
+| CLI / scanner / web demo offline | 64 tests pass, including a network-blocked check/scan test and CSRF/web checks | Met |
 
 The dataset snapshot is dated 2026-11-29 (Tranco lists `PY4VJ` and, with
 subdomains, `Y82QG`). Changing the feeds changes the numbers.
@@ -119,6 +119,8 @@ subdomains, `Y82QG`). Changing the feeds changes the numbers.
 - **Subdomains still raise false positives.** Benign test hosts with a subdomain
   are flagged at 1.8%, against 0.75% without. Putting `login.` in front of a
   benign domain gets it flagged 16% of the time.
+- **The scanner catches few phishing domains.** On a simulated DNS log it flags
+  13% of phishing domains (and 62% of DGA domains) while scoring full hostnames.
 - **`phish_full` is not a fair comparison.** Its higher F1 (0.7405) comes with
   data in which no benign row has a path or query.
 - Results published before 2026-11-29 were affected by three bugs and by benign

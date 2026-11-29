@@ -84,7 +84,8 @@ assumptions and places where the observed world differed from the handout.
     scanner's strict 0.1% threshold the phishing model detects bare registered
     domains poorly, so this volume is needed for the minimum-evidence rule to
     produce ranked clients. The resulting recall is reported honestly in
-    `docs/results.md`.
+    `docs/results.md`. At this volume every infected client is ranked, so the
+    domain-level numbers are the informative ones (see item 27).
 19. **Host-only features.** When a phishing model has no `path` group, the path
     and query are blanked before any feature is computed, because the length,
     character, keyword and brand groups also read them. `len_path`, `len_query`
@@ -160,3 +161,35 @@ assumptions and places where the observed world differed from the handout.
 
     `docs/results.md` was generated from commit `ac99e3b`, which contains the
     changes for item 25.
+27. **Scanner scores full hostnames.** `phish_host` is trained on hostnames,
+    but the scanner gave it only registered domains, discarding subdomains. It
+    now scores each queried hostname, as `check` does.
+    - A registered domain is flagged for a client when the DGA model flags its
+      label or the phishing model flags a hostname under it that *this* client
+      queried. Ranking still counts registered domains, so many hostnames under
+      one domain count once.
+    - "Flagged queries" counts every query to a DGA-flagged domain, plus only
+      the queries to flagged hostnames. Each ranked client lists its flagged
+      hostnames.
+    - The simulator logs full test hostnames for phishing and phishing-side
+      benign names; labels still name registered domains.
+    - `docs/results.md` §11.7 scans the same log both ways:
+
+    | Phishing model input | Phishing domains flagged | Benign domains flagged | Infected clients ranked |
+    |---|---|---|---|
+    | Registered domain (before) | 50 / 596 | 1 / 967 | 20 / 20 |
+    | Full hostname (now) | 75 / 596 | 3 / 967 | 20 / 20 |
+
+    Both extra benign flags come from the simulator's random `cdn-` prefixes;
+    none of the 91 benign hostnames with real test subdomains was flagged.
+    `scan_log(..., phish_input="registered_domain")` keeps the old behaviour for
+    this comparison only.
+28. **Batched scoring and last-bit noise.** `models.score` scores 10,000 values
+    at a time so memory does not grow with the input. With `n_jobs=-1` the
+    random forest adds tree votes across threads in varying order, so a score
+    can differ in the last bit (about 2e-16) between two calls; batching does
+    not add to this. A row whose score equals a threshold exactly could in
+    principle flip.
+
+    `docs/results.md` was generated from commit `9bc27f0`, which contains the
+    changes for items 27 and 28.
