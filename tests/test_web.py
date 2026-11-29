@@ -80,3 +80,27 @@ def test_sample_scan_route(client, tmp_path, monkeypatch):
     response = client.get("/scan/sample")
     assert response.status_code == 200
     assert "Ranked clients" in response.get_data(as_text=True)
+
+
+def test_scan_page_lists_flagged_hostnames_escaped(client, tmp_path, monkeypatch):
+    from domainguard.web import app as app_module
+    from domainguard.scanner import dns_scan
+
+    monkeypatch.setattr(dns_scan.models, "load_model",
+                        lambda name: {"name": name, "thresholds": {"threshold_0p1pct": 0.5}})
+    monkeypatch.setattr(
+        dns_scan.models, "score",
+        lambda model, values: [0.9 if model["name"] == "phish_host"
+                               and str(v).startswith(("login.", "<")) else 0.1
+                               for v in values])
+    log = tmp_path / "sample_dns.log"
+    log.write_text("#fields\tts\tid.orig_h\tquery\trcode_name\n"
+                   "1\t10.0.0.1\tlogin.evil.com\tNOERROR\n"
+                   "2\t10.0.0.1\twww.ok.com\tNOERROR\n"
+                   "3\t10.0.0.1\t<i>x.evil.com\tNOERROR\n", encoding="utf-8")
+    monkeypatch.setattr(app_module.config, "SAMPLE_LOG", log)
+    text = client.get("/scan/sample").get_data(as_text=True)
+    section = text.split("Hostnames flagged by the phishing model", 1)[1]
+    assert "login.evil.com" in section and "www.ok.com" not in section
+    assert "&lt;i&gt;x.evil.com" in section
+    assert "<i>x" not in text

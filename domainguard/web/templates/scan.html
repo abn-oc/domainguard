@@ -26,6 +26,8 @@
   </table>
   <h3>Flagged domains</h3>
   <p>{{ report.flagged_domains|join(', ') if report.flagged_domains else 'none' }}</p>
+  <h3>Hostnames flagged by the phishing model</h3>
+  <p>{{ report.flagged_hosts|join(', ') if report.flagged_hosts else 'none' }}</p>
 </section>
 {% endif %}
 {% endblock %}

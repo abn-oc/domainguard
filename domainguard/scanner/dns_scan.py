@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -25,11 +25,26 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+PHISH_INPUTS = ("host", "registered_domain")
+
+
 def scan_log(path: str | Path, fmt: str = "auto", min_flags: int = 3,
              threshold_key: str = "threshold_0p1pct",
              dga_model: dict | None = None,
-             phish_model: dict | None = None) -> dict:
-    """Scan one log and return ranked clients plus report metadata."""
+             phish_model: dict | None = None,
+             phish_input: str = "host") -> dict:
+    """Scan one log and return ranked clients plus report metadata.
+
+    The phishing model scores each queried hostname, as ``check`` does; the DGA
+    model scores the label of each registered domain. A registered domain is
+    flagged for a client when the DGA model flags it or the phishing model flags
+    a hostname under it that this client queried. Ranking counts flagged
+    registered domains, so many hostnames under one domain count once.
+    ``phish_input="registered_domain"`` scores registered domains instead, as
+    the scanner did before; the evaluation uses it for comparison.
+    """
+    if phish_input not in PHISH_INPUTS:
+        raise ValueError(f"phish_input must be one of {PHISH_INPUTS}")
     path = Path(path)
     dga_model = dga_model or models.load_model("dga")
     phish_model = phish_model or models.load_model("phish_host")
@@ -38,8 +53,11 @@ def scan_log(path: str | Path, fmt: str = "auto", min_flags: int = 3,
     phish_threshold = phish_model["thresholds"][threshold_key]
 
     parser = LogParser(path, fmt)
+    names: dict[str, str] = {}        # one shared copy of each name
+    input_domain: dict[str, str] = {}  # phishing-model input -> registered domain
+    domain_sld: dict[str, str] = {}
     clients: dict[str, dict] = defaultdict(lambda: {
-        "domains": {}, "queries": 0, "nxdomain": 0,
+        "domains": Counter(), "inputs": Counter(), "queries": 0, "nxdomain": 0,
     })
     for record in parser.records():
         client = str(record.get("id.orig_h", ""))
@@ -50,39 +68,43 @@ def scan_log(path: str | Path, fmt: str = "auto", min_flags: int = 3,
         info["queries"] += 1
         if str(record.get("rcode_name", "")).upper() == "NXDOMAIN":
             info["nxdomain"] += 1
-        domain = norm.registered_domain
-        entry = info["domains"].setdefault(domain, {
-            "sld": norm.sld_label, "count": 0, "nxdomain": 0,
-        })
-        entry["count"] += 1
-        if str(record.get("rcode_name", "")).upper() == "NXDOMAIN":
-            entry["nxdomain"] += 1
+        domain = names.setdefault(norm.registered_domain, norm.registered_domain)
+        domain_sld.setdefault(domain, norm.sld_label)
+        info["domains"][domain] += 1
+        if phish_input == "host":
+            host = names.setdefault(norm.host, norm.host)
+            input_domain.setdefault(host, domain)
+            info["inputs"][host] += 1
+        else:
+            input_domain.setdefault(domain, domain)
 
-    all_domains = sorted({domain for info in clients.values() for domain in info["domains"]})
-    domain_slds: dict[str, str] = {}
-    for info in clients.values():
-        for domain, entry in info["domains"].items():
-            domain_slds.setdefault(domain, entry["sld"])
+    all_domains = sorted(domain_sld)
+    all_inputs = sorted(input_domain)
+    dga_flagged: set[str] = set()
+    phish_flagged: set[str] = set()
     if all_domains:
-        dga_scores = dict(zip(
-            all_domains, models.score(dga_model, [domain_slds[d] for d in all_domains])
-        ))
-        phish_scores = dict(zip(all_domains, models.score(phish_model, all_domains)))
-    else:
-        dga_scores, phish_scores = {}, {}
+        dga_scores = models.score(dga_model, [domain_sld[d] for d in all_domains])
+        dga_flagged = {d for d, s in zip(all_domains, dga_scores) if s >= dga_threshold}
+        phish_scores = models.score(phish_model, all_inputs)
+        phish_flagged = {v for v, s in zip(all_inputs, phish_scores) if s >= phish_threshold}
 
-    flagged_domains: list[str] = []
+    flagged_domains: set[str] = set()
+    flagged_hosts: set[str] = set()
     ranked: list[dict] = []
     for client, info in clients.items():
-        flagged = {}
-        for domain, entry in info["domains"].items():
-            if dga_scores[domain] >= dga_threshold or phish_scores[domain] >= phish_threshold:
-                flagged[domain] = entry
-                if domain not in flagged_domains:
-                    flagged_domains.append(domain)
+        # In registered_domain mode the inputs are the domains themselves.
+        inputs = info["inputs"] if phish_input == "host" else info["domains"]
+        hits = {value for value in inputs if value in phish_flagged}
+        dga_hits = {domain for domain in info["domains"] if domain in dga_flagged}
+        flagged = dga_hits | {input_domain[value] for value in hits}
+        flagged_domains |= flagged
+        flagged_hosts |= hits
+        # Every query to a DGA-flagged domain counts; otherwise only queries
+        # to the hostnames the phishing model flagged.
+        flagged_queries = (sum(info["domains"][d] for d in dga_hits)
+                           + sum(inputs[v] for v in hits if input_domain[v] not in dga_hits))
         total_unique = len(info["domains"])
         share = len(flagged) / total_unique if total_unique else 0.0
-        flagged_queries = sum(entry["count"] for entry in flagged.values())
         row = {
             "client": client,
             "flagged_domains": len(flagged),
@@ -94,6 +116,7 @@ def scan_log(path: str | Path, fmt: str = "auto", min_flags: int = 3,
         }
         if len(flagged) >= min_flags:
             row["domains"] = sorted(flagged)
+            row["hosts"] = sorted(hits)
             ranked.append(row)
     ranked.sort(key=lambda row: (row["flagged_domains"], row["flagged_share"]), reverse=True)
 
@@ -105,6 +128,7 @@ def scan_log(path: str | Path, fmt: str = "auto", min_flags: int = 3,
         "malformed_lines": parser.malformed,
         "total_clients": len(clients),
         "min_flags": min_flags,
+        "phish_input": phish_input,
         "thresholds": {
             "dga": dga_threshold,
             "phish_host": phish_threshold,
@@ -112,6 +136,9 @@ def scan_log(path: str | Path, fmt: str = "auto", min_flags: int = 3,
         },
         "ranked_clients": ranked,
         "flagged_domains": sorted(flagged_domains),
+        # Inputs the phishing model flagged: hostnames, or registered domains
+        # when phish_input is "registered_domain".
+        "flagged_hosts": sorted(flagged_hosts),
     }
     return report
 

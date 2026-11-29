@@ -259,21 +259,23 @@ def test_simulator_labels_match_the_domains_the_scanner_reports(tmp_path, monkey
     from domainguard.data import simulate_dns
 
     def frame(rows):
-        return pd.DataFrame(rows, columns=["domain", "registered_domain", "label"])
+        return pd.DataFrame(rows, columns=["raw_url", "domain", "registered_domain", "label"])
 
-    phish_test = frame([(None, f"good{i}.com", 0) for i in range(30)]
-                       + [(None, f"bad{i}.com", 1) for i in range(10)])
-    dga_test = frame([(f"fine{i}", f"fine{i}.com", 0) for i in range(30)]
-                     + [(f"qzx{i}", f"qzx{i}", 1) for i in range(10)])
+    phish_test = frame([(f"www{i}.good{i}.com", None, f"good{i}.com", 0) for i in range(30)]
+                       + [(f"http://login.bad{i}.com/x", None, f"bad{i}.com", 1) for i in range(10)])
+    dga_test = frame([(None, f"fine{i}", f"fine{i}.com", 0) for i in range(30)]
+                     + [(None, f"qzx{i}", f"qzx{i}", 1) for i in range(10)])
     for prefix in ("phish", "dga"):
-        frame([("seen", "seen.com", 0)]).to_pickle(tmp_path / f"{prefix}_train.pkl")
+        frame([("seen.com", "seen", "seen.com", 0)]).to_pickle(tmp_path / f"{prefix}_train.pkl")
     monkeypatch.setattr(config, "PROCESSED_DIR", tmp_path)
     monkeypatch.setattr(simulate_dns, "_test_rows", lambda: (phish_test, dga_test))
 
     summary = simulate_dns.simulate(out_dir=tmp_path / "sim", n_clients=4)
     logged: dict[str, set] = {}
+    queries: set[str] = set()
     for line in Path(summary["log"]).read_text(encoding="utf-8").splitlines()[2:]:
         _ts, client, query, _rcode = line.split("\t")
+        queries.add(query)
         logged.setdefault(client, set()).add(normalize(query).registered_domain)
     labels = pd.read_csv(summary["labels"]).fillna("")
     infected = labels[labels.label == "infected"]
@@ -281,6 +283,10 @@ def test_simulator_labels_match_the_domains_the_scanner_reports(tmp_path, monkey
     for row in infected.itertuples():
         truth = set(row.malicious_domains.split())
         assert truth and truth <= logged[row.client]
+    # Phishing and benign test rows are logged as full hostnames, not domains.
+    assert any(query.startswith("login.bad") for query in queries)
+    assert not any(query.startswith("bad") for query in queries)
+    assert any(query.startswith("www") and ".good" in query for query in queries)
 
 
 def test_ablations_use_only_the_groups_of_each_model(tmp_path, monkeypatch):
@@ -422,3 +428,197 @@ def test_hostname_shape_report_counts_each_shape(tmp_path, monkeypatch):
     assert benign["other subdomain"]["flagged_1pct"] == "1.0000"
     assert benign["other subdomain"]["flagged_0p1pct"] == "0.0000"
     assert [row["prefix"] for row in prefixes][:2] == ["(none)", "www."]
+
+
+def _fake_scanner_models(monkeypatch, module, flag, dga_flag=lambda label: False):
+    """Stand-in models: the phishing model flags values for which flag() is true,
+    the DGA model labels for which dga_flag() is true."""
+    seen: dict[str, list] = {}
+
+    def load(name, seed=None):
+        return {"name": name, "thresholds": {"threshold_0p1pct": 0.5}}
+
+    def score(model, values):
+        values = list(values)
+        seen.setdefault(model["name"], []).extend(values)
+        chosen = dga_flag if model["name"] == "dga" else flag
+        return [0.9 if chosen(value) else 0.1 for value in values]
+
+    monkeypatch.setattr(module.models, "load_model", load)
+    monkeypatch.setattr(module.models, "score", score)
+    return seen
+
+
+def test_scanner_scores_full_hostnames_and_counts_each_domain_once(tmp_path, monkeypatch):
+    from domainguard.scanner import dns_scan
+
+    rows = [
+        ("10.0.0.1", "login.evil.com"), ("10.0.0.1", "www.evil.com"),
+        ("10.0.0.1", "cdn1.big.com"), ("10.0.0.1", "cdn2.big.com"),
+        ("10.0.0.1", "cdn3.big.com"), ("10.0.0.1", "plain.org"),
+        ("10.0.0.1", "www.evil.com"), ("10.0.0.1", "www.evil.com"),
+        ("10.0.0.1", "LOGIN.EVIL.COM."),
+        ("10.0.0.2", "www.evil.com"), ("10.0.0.2", "BIG.com."),
+        ("10.0.0.3", "qzxkvj.example"), ("10.0.0.3", "wpfhbn.example"),
+        ("10.0.0.3", "wpfhbn.example"), ("10.0.0.3", "www.ok.org"),
+        ("10.0.0.3", "login.qzxkvj.example"),
+    ]
+    log = tmp_path / "dns.log"
+    log.write_text("#fields\tts\tid.orig_h\tquery\trcode_name\n" + "".join(
+        f"{i}\t{client}\t{query}\tNOERROR\n" for i, (client, query) in enumerate(rows)),
+        encoding="utf-8")
+    seen = _fake_scanner_models(
+        monkeypatch, dns_scan, lambda value: value.startswith(("login.", "cdn")),
+        dga_flag=lambda label: label in {"qzxkvj", "wpfhbn"})
+
+    report = dns_scan.scan_log(log, min_flags=2)
+    assert sorted(seen["phish_host"]) == sorted(
+        {"login.evil.com", "www.evil.com", "cdn1.big.com", "cdn2.big.com",
+         "cdn3.big.com", "plain.org", "big.com", "qzxkvj.example", "wpfhbn.example",
+         "www.ok.org", "login.qzxkvj.example"})
+    assert sorted(seen["dga"]) == ["big", "evil", "ok", "plain", "qzxkvj", "wpfhbn"]
+    rows_by_client = {row["client"]: row for row in report["ranked_clients"]}
+    # Four flagged hostnames under two registered domains count as two.
+    assert set(rows_by_client) == {"10.0.0.1", "10.0.0.3"}
+    row = rows_by_client["10.0.0.1"]
+    assert row["flagged_domains"] == 2
+    assert row["domains"] == ["big.com", "evil.com"]
+    assert row["hosts"] == ["cdn1.big.com", "cdn2.big.com", "cdn3.big.com", "login.evil.com"]
+    # Queries to flagged hostnames count (login.evil.com twice, whatever its
+    # case or trailing dot); the three to www.evil.com do not.
+    assert row["flagged_queries"] == 5
+    # A DGA flag covers every query to the domain, and a flagged hostname under
+    # it is not counted twice.
+    row = rows_by_client["10.0.0.3"]
+    assert row["domains"] == ["qzxkvj.example", "wpfhbn.example"]
+    assert row["hosts"] == ["login.qzxkvj.example"]
+    assert row["flagged_queries"] == 4 <= row["total_queries"]
+    # 10.0.0.2 queried only unflagged hostnames under the same domains.
+    assert "10.0.0.2" not in rows_by_client
+    assert report["flagged_domains"] == ["big.com", "evil.com", "qzxkvj.example",
+                                         "wpfhbn.example"]
+    assert report["flagged_hosts"] == ["cdn1.big.com", "cdn2.big.com", "cdn3.big.com",
+                                       "login.evil.com", "login.qzxkvj.example"]
+    assert report["phish_input"] == "host"
+
+    # Registered-domain mode reproduces the earlier scanner: the phishing model
+    # sees only registered domains and a flag covers every query to the domain.
+    seen = _fake_scanner_models(
+        monkeypatch, dns_scan, lambda value: value.startswith(("login.", "cdn")) or value == "evil.com",
+        dga_flag=lambda label: label in {"qzxkvj", "wpfhbn"})
+    baseline = dns_scan.scan_log(log, min_flags=1, phish_input="registered_domain")
+    assert sorted(seen["phish_host"]) == ["big.com", "evil.com", "ok.org", "plain.org",
+                                          "qzxkvj.example", "wpfhbn.example"]
+    assert [(row["client"], row["flagged_domains"], row["flagged_queries"])
+            for row in baseline["ranked_clients"]] == [
+        ("10.0.0.3", 2, 4), ("10.0.0.2", 1, 1), ("10.0.0.1", 1, 5)]
+    assert baseline["flagged_domains"] == ["evil.com", "qzxkvj.example", "wpfhbn.example"]
+    assert baseline["flagged_hosts"] == ["evil.com"]
+    with pytest.raises(ValueError):
+        dns_scan.scan_log(log, phish_input="url")
+
+
+def test_scanner_evaluation_compares_hostname_and_domain_scoring(tmp_path, monkeypatch):
+    log = tmp_path / "sim_dns.log"
+    queries = [
+        ("10.0.0.1", f"login.phish{i}.com") for i in range(3)
+    ] + [
+        ("10.0.0.2", "cdn-0123abcd.benign0.net"), ("10.0.0.2", "img.benign1.net"),
+        ("10.0.0.2", "cdn-89abcdef.img.benign2.net"), ("10.0.0.2", "img.benign2.net"),
+        ("10.0.0.2", "www.quiet.org"), ("10.0.0.3", "bare.org"),
+    ]
+    log.write_text("#separator \\x09\n#fields\tts\tid.orig_h\tquery\trcode_name\n" + "".join(
+        f"{i}\t{client}\t{query}\tNOERROR\n" for i, (client, query) in enumerate(queries)),
+        encoding="utf-8")
+    labels = tmp_path / "sim_labels.csv"
+    labels.write_text(
+        "client,label,client_type,malicious_domains\n"
+        "10.0.0.1,infected,infected_phish,phish0.com phish1.com phish2.com\n"
+        "10.0.0.2,benign,benign_cdn_heavy,\n"
+        "10.0.0.3,benign,benign,\n", encoding="utf-8")
+    monkeypatch.setattr(evaluate, "simulate",
+                        lambda **kwargs: {"log": str(log), "labels": str(labels)})
+    # Flags one synthetic-prefix hostname, every login. host, and in
+    # registered-domain mode the single domain phish2.com.
+    _fake_scanner_models(
+        monkeypatch, evaluate,
+        lambda value: value.startswith(("login.", "cdn-89abcdef")) or value == "phish2.com")
+
+    result = evaluate._scanner_evaluation(42)
+    host, domain = result["modes"]["host"], result["modes"]["registered_domain"]
+    assert (host["phish_input"], domain["phish_input"]) == ("host", "registered_domain")
+    assert result["client_tp"] == 1 and result["client_fp"] == 0
+    assert host["by_type"]["infected_phish"]["flagged_domains"] == 3
+    assert domain["by_type"]["infected_phish"]["flagged_domains"] == 1
+    assert domain["client_tp"] == 0  # one flagged domain is below min_flags
+    # benign2.net is queried both with a real subdomain and with a synthetic
+    # prefix; only the synthetic hostname is flagged, and the table says so.
+    assert (host["benign_domains_flagged"], host["benign_domains"]) == (1, 5)
+    assert (domain["benign_domains_flagged"], domain["benign_domains"]) == (0, 5)
+    assert {row["kind"]: (row["flagged"], row["hosts"]) for row in result["benign_hosts"]} == {
+        "bare or www": (0, 2),
+        "subdomain from the test data": (0, 2),
+        "synthetic cdn- prefix": (1, 2),
+    }
+
+    text = "\n".join(evaluate._scanner_markdown(result))
+    assert "| full hostname | 1 / 1 | 0 / 2 | 0 / 0 | 3 / 3 | 1 / 5 |" in text
+    assert "| registered domain | 0 / 1 | 0 / 2 | 0 / 0 | 1 / 3 | 0 / 5 |" in text
+    assert "| synthetic cdn- prefix | 2 | 1 | 0.5000 |" in text
+    assert "| infected_phish | 1 / 1 | 3 / 3 | 1.0000 |" in text
+
+
+@pytest.mark.parametrize("row", [
+    ("login.seen.com", None, "seen.com", 0),
+    ("http://login.seen.com/x", None, "seen.com", 1),
+])
+def test_simulator_refuses_hostnames_under_a_training_domain(tmp_path, monkeypatch, row):
+    from domainguard.data import simulate_dns
+
+    def frame(rows):
+        return pd.DataFrame(rows, columns=["raw_url", "domain", "registered_domain", "label"])
+
+    phish_test = frame([(f"good{i}.com", None, f"good{i}.com", 0) for i in range(30)]
+                       + [(f"bad{i}.com", None, f"bad{i}.com", 1) for i in range(10)] + [row])
+    dga_test = frame([(None, f"fine{i}", f"fine{i}.com", 0) for i in range(30)]
+                     + [(None, f"qzx{i}", f"qzx{i}", 1) for i in range(10)])
+    for prefix in ("phish", "dga"):
+        frame([("seen.com", "seen", "seen.com", 0)]).to_pickle(tmp_path / f"{prefix}_train.pkl")
+    monkeypatch.setattr(config, "PROCESSED_DIR", tmp_path)
+    monkeypatch.setattr(simulate_dns, "_test_rows", lambda: (phish_test, dga_test))
+    with pytest.raises(AssertionError, match="leaked"):
+        simulate_dns.simulate(out_dir=tmp_path / "sim", n_clients=4)
+
+
+def test_chunked_scoring_equals_scoring_at_once(monkeypatch):
+    from domainguard import models
+
+    rows = [{"domain": f"{'a' if label == 0 else 'x'}{index}zz",
+             "registered_domain": f"d{label}{index}.com",
+             "family": "benign" if label == 0 else "rand_alnum",
+             "source": "tranco" if label == 0 else "generated", "label": label}
+            for label in (0, 1) for index in range(20)]
+    frame = pd.DataFrame(rows)
+    artifact = models.train_model("dga", seed=42, save=False,
+                                  frames={"train": frame, "val": frame, "test": frame})["artifact"]
+    artifact["extractor"] = models.DgaFeatureExtractor(
+        artifact["groups"], models.CharTrigram.from_dict(artifact["ngram_sld"]))
+    names = [f"q{i}zxv" for i in range(11)] + list(frame.domain)  # 51 names
+    forest = artifact["forest"]
+    whole = forest.predict_proba(artifact["extractor"].extract_many(names))[:, 1]
+    batches: list[int] = []
+
+    class Recorder:
+        def predict_proba(self, x):
+            batches.append(len(x))
+            return forest.predict_proba(x)
+
+    artifact["forest"] = Recorder()
+    monkeypatch.setattr(models, "SCORE_CHUNK", 4)
+    chunked = models.score(artifact, names)
+    assert batches == [4] * 12 + [3]  # the last, partial batch is scored too
+    # The forest adds tree votes across threads in varying order, so even two
+    # unchunked calls can differ in the last bit (about 2e-16).
+    assert chunked.shape == whole.shape
+    assert np.allclose(chunked, whole, rtol=0, atol=1e-12)
+    assert models.score(artifact, []).shape == (0,)

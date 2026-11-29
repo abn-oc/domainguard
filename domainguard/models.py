@@ -27,6 +27,7 @@ from .normalize import normalize
 from .thresholds import select_thresholds
 
 MODEL_TYPES = ("phish_host", "phish_full", "dga")
+SCORE_CHUNK = 10_000  # rows per batch, so peak memory does not grow with input
 
 
 def _manifest_hash() -> str:
@@ -190,14 +191,17 @@ def load_model(name: str, seed: int = config.SEED) -> dict:
 
 
 def score(model: dict, values) -> np.ndarray:
-    """Probability scores for raw URLs (phish models) or labels (DGA model)."""
+    """Probability scores for raw URLs (phish models) or labels (DGA model).
+
+    Values are scored in batches of SCORE_CHUNK. Each row's score does not
+    depend on the others; results match scoring all at once up to the last-bit
+    noise the forest's parallel vote summation already has.
+    """
     values = [str(value) for value in values]
-    extractor = model["extractor"]
-    if model["model_type"] == "dga":
-        features = extractor.extract_many(values)
-    else:
-        features = extractor.extract_many(values)
-    return model["forest"].predict_proba(features)[:, 1]
+    extractor, forest = model["extractor"], model["forest"]
+    parts = [forest.predict_proba(extractor.extract_many(values[i:i + SCORE_CHUNK]))[:, 1]
+             for i in range(0, len(values), SCORE_CHUNK)]
+    return np.concatenate(parts) if parts else np.zeros(0)
 
 
 def features_for_visualisation(model: dict, raw: str) -> list[tuple[str, float]]:

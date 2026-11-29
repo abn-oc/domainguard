@@ -9,11 +9,17 @@ from __future__ import annotations
 import argparse
 import csv
 import random
+import re
 from pathlib import Path
 
 import pandas as pd
 
 from .. import config
+from ..normalize import normalize
+
+# CDN-heavy clients prefix benign names with this synthetic label; the
+# evaluation uses it to tell synthetic subdomains from real ones.
+SYNTHETIC_PREFIX = re.compile(r"^cdn-[0-9a-f]{8}\.")
 
 CLIENT_TYPES = (
     "benign", "benign_cdn_heavy", "infected_dga", "infected_phish",
@@ -45,12 +51,21 @@ def simulate(seed: int = config.SEED, out_dir: Path | None = None,
     rng = random.Random(seed)
     phish_test, dga_test = _test_rows()
 
-    benign_phish = [str(x) for x in phish_test.loc[phish_test.label == 0, "registered_domain"].unique()]
-    benign_dga = [str(x) for x in dga_test.loc[dga_test.label == 0, "registered_domain"].unique()]
+    # Phishing-side names are logged as the test hostnames, subdomains
+    # included; labels name their registered domains, which the scanner
+    # reports. DGA-side benign names are bare registered domains.
+    benign_phish = {normalize(str(x)).host
+                    for x in phish_test.loc[phish_test.label == 0, "raw_url"]}
+    benign_dga = {str(x) for x in dga_test.loc[dga_test.label == 0, "registered_domain"]}
+    benign_pool = sorted(name for name in benign_phish | benign_dga if name)
     malicious_dga = [str(x) for x in dga_test.loc[dga_test.label == 1, "domain"].unique()]
-    malicious_phish = [str(x) for x in phish_test.loc[phish_test.label == 1, "registered_domain"].unique()]
-    benign_pool = sorted(set(benign_phish) | set(benign_dga))
-    benign_set, malicious_set = set(benign_pool), set(malicious_dga) | set(malicious_phish)
+    malicious_phish = sorted({
+        (norm.host, norm.registered_domain)
+        for norm in (normalize(str(x)) for x in phish_test.loc[phish_test.label == 1, "raw_url"])
+        if norm.host and norm.registered_domain
+    })
+    benign_set = {normalize(name).registered_domain for name in benign_pool}
+    malicious_set = set(malicious_dga) | {domain for _host, domain in malicious_phish}
     _leakage_check(benign_set, malicious_set)
 
     lines = ["#separator \\x09", "#fields\tts\tid.orig_h\tquery\trcode_name"]
@@ -65,6 +80,7 @@ def simulate(seed: int = config.SEED, out_dir: Path | None = None,
             if client_type == "benign_cdn_heavy" and rng.random() < 0.6:
                 prefix = "cdn-" + "".join(rng.choice("abcdef0123456789") for _ in range(8))
                 queries.append(f"{prefix}.{name}")
+                assert SYNTHETIC_PREFIX.match(queries[-1])
             else:
                 queries.append(name)
         malicious: list[str] = []
@@ -73,8 +89,9 @@ def simulate(seed: int = config.SEED, out_dir: Path | None = None,
             malicious = [f"{name}.example" for name in names]
             queries.extend(malicious)
         elif client_type == "infected_phish":
-            malicious = rng.sample(malicious_phish, min(malicious_per_client, len(malicious_phish)))
-            queries.extend(malicious)
+            picks = rng.sample(malicious_phish, min(malicious_per_client, len(malicious_phish)))
+            malicious = [domain for _host, domain in picks]
+            queries.extend(host for host, _domain in picks)
         rng.shuffle(queries)
         may_fail = set(malicious) if client_type == "infected_dga" else set()
         for query in queries:
@@ -92,7 +109,7 @@ def simulate(seed: int = config.SEED, out_dir: Path | None = None,
         "log": str(log_path),
         "clients": n_clients,
         "queries": len(lines) - 2,
-        "benign_domains": len(benign_pool),
+        "benign_names": len(benign_pool),
         "malicious_dga_domains": len(malicious_dga),
         "malicious_phish_domains": len(malicious_phish),
     }

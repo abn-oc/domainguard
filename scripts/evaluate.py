@@ -31,7 +31,7 @@ from sklearn.metrics import confusion_matrix, roc_auc_score, roc_curve
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from domainguard import config, models  # noqa: E402
-from domainguard.data.simulate_dns import simulate  # noqa: E402
+from domainguard.data.simulate_dns import SYNTHETIC_PREFIX, simulate  # noqa: E402
 from domainguard.scanner.dns_scan import scan_log  # noqa: E402
 from domainguard.dga.evasion_generators import EVASION_FAMILIES, generate_evasion_family  # noqa: E402
 from domainguard.dga.generators import FAMILIES, load_words  # noqa: E402
@@ -332,8 +332,65 @@ def _hostname_shapes(phish_model: dict) -> tuple[list[dict], list[dict]]:
     return shape_rows, prefix_rows
 
 
+MODE_NAMES = {"host": "full hostname", "registered_domain": "registered domain"}
+BENIGN_HOST_KINDS = ("bare or www", "subdomain from the test data", "synthetic cdn- prefix")
+
+
+def _host_kind(host: str) -> str:
+    """Kind of a benign hostname in the simulated log."""
+    if SYNTHETIC_PREFIX.match(host):
+        return "synthetic cdn- prefix"
+    if normalize(host).subdomain:
+        return "subdomain from the test data"
+    return "bare or www"
+
+
+def _scanner_metrics(report: dict, labels: dict[str, str], types: dict[str, str],
+                     truth_by_type: dict[str, set[str]], benign_domains: set[str]) -> dict:
+    """Client- and domain-level results of one scan of the simulated log."""
+    truth_domains = set().union(*truth_by_type.values())
+    ranked = {row["client"] for row in report["ranked_clients"]}
+    expected = {client for client, label in labels.items() if label == "infected"}
+    tp = len(ranked & expected)
+    fp = len(ranked - expected)
+    fn = len(expected - ranked)
+    tn = len(set(labels) - ranked - expected)
+    flagged = set(report["flagged_domains"])
+    by_type = {}
+    for client_type, truth in truth_by_type.items():
+        members = {client for client, kind in types.items() if kind == client_type}
+        by_type[client_type] = {
+            "type": client_type, "clients": len(members),
+            "ranked": len(ranked & members), "true_domains": len(truth),
+            "flagged_domains": len(flagged & truth),
+            "domain_recall": len(flagged & truth) / len(truth) if truth else 0.0,
+        }
+    return {
+        "by_type": by_type,
+        "benign_domains": len(benign_domains),
+        "benign_domains_flagged": len(flagged & benign_domains),
+        "clients": len(labels), "infected_clients": len(expected),
+        "benign_clients": len(labels) - len(expected),
+        "ranked_clients": len(ranked), "client_tp": tp, "client_fp": fp,
+        "client_fn": fn, "client_tn": tn,
+        "client_precision": tp / (tp + fp) if tp + fp else 0.0,
+        "client_recall": tp / (tp + fn) if tp + fn else 0.0,
+        "flagged_domains": len(flagged), "true_malicious_domains": len(truth_domains),
+        "domain_precision": len(flagged & truth_domains) / len(flagged) if flagged else 0.0,
+        "domain_recall": len(flagged & truth_domains) / len(truth_domains) if truth_domains else 0.0,
+        "min_flags": report["min_flags"], "threshold_key": report["thresholds"]["threshold_key"],
+        "phish_input": report["phish_input"],
+    }
+
+
 def _scanner_evaluation(seed: int) -> dict:
-    """Scan a labelled simulated log; all numbers are measured, not assumed."""
+    """Scan a labelled simulated log; all numbers are measured, not assumed.
+
+    The same log is scanned twice: with the phishing model on full hostnames
+    (the scanner's behaviour) and on registered domains (its earlier behaviour).
+    Benign hostnames are also counted by kind, against the hostnames the
+    full-hostname scan flagged, so a false positive is traced to its hostname.
+    """
     summary = simulate(seed=seed, sample=False, n_clients=40,
                        malicious_per_client=60)
     label_path = Path(summary["labels"])
@@ -347,37 +404,85 @@ def _scanner_evaluation(seed: int) -> dict:
             if row["client_type"] in truth_by_type:
                 truth_by_type[row["client_type"]].update(row["malicious_domains"].split())
     truth_domains = set().union(*truth_by_type.values())
-    report = scan_log(Path(summary["log"]), min_flags=3)
-    ranked = {row["client"] for row in report["ranked_clients"]}
-    expected = {client for client, label in labels.items() if label == "infected"}
-    tp = len(ranked & expected)
-    fp = len(ranked - expected)
-    fn = len(expected - ranked)
-    tn = len(set(labels) - ranked - expected)
-    precision = tp / (tp + fp) if tp + fp else 0.0
-    recall = tp / (tp + fn) if tp + fn else 0.0
-    flagged = set(report["flagged_domains"])
-    domain_precision = len(flagged & truth_domains) / len(flagged) if flagged else 0.0
-    domain_recall = len(flagged & truth_domains) / len(truth_domains) if truth_domains else 0.0
-    by_type = []
-    for client_type, truth in truth_by_type.items():
-        members = {client for client, kind in types.items() if kind == client_type}
-        by_type.append({
-            "type": client_type, "clients": len(members),
-            "ranked": len(ranked & members), "true_domains": len(truth),
-            "flagged_domains": len(flagged & truth),
-            "domain_recall": len(flagged & truth) / len(truth) if truth else 0.0,
-        })
-    return {
-        "by_type": by_type,
-        "clients": len(labels), "infected_clients": len(expected),
-        "ranked_clients": len(ranked), "client_tp": tp, "client_fp": fp,
-        "client_fn": fn, "client_tn": tn,
-        "client_precision": precision, "client_recall": recall,
-        "flagged_domains": len(flagged), "true_malicious_domains": len(truth_domains),
-        "domain_precision": domain_precision, "domain_recall": domain_recall,
-        "min_flags": report["min_flags"], "threshold_key": report["thresholds"]["threshold_key"],
+
+    benign_hosts: dict[str, str] = {}
+    benign_domains: set[str] = set()
+    for line in Path(summary["log"]).read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        norm = normalize(line.split("\t")[2])
+        if norm.registered_domain and norm.registered_domain not in truth_domains:
+            benign_domains.add(norm.registered_domain)
+            benign_hosts[norm.host] = _host_kind(norm.host)
+
+    dga_model = models.load_model("dga", config.SEED)
+    phish_model = models.load_model("phish_host", config.SEED)
+    reports = {
+        phish_input: scan_log(Path(summary["log"]), min_flags=3, dga_model=dga_model,
+                              phish_model=phish_model, phish_input=phish_input)
+        for phish_input in MODE_NAMES
     }
+    modes = {phish_input: _scanner_metrics(report, labels, types, truth_by_type, benign_domains)
+             for phish_input, report in reports.items()}
+    flagged_hosts = set(reports["host"]["flagged_hosts"])
+    host_rows = []
+    for kind in BENIGN_HOST_KINDS:
+        hosts = {host for host, host_kind in benign_hosts.items() if host_kind == kind}
+        host_rows.append({"kind": kind, "hosts": len(hosts), "flagged": len(hosts & flagged_hosts),
+                          "rate": len(hosts & flagged_hosts) / len(hosts) if hosts else 0.0})
+    return {**modes["host"], "modes": modes, "benign_hosts": host_rows}
+
+
+def _scanner_markdown(scanner: dict) -> list[str]:
+    """Section 11.7 of results.md, from the result of _scanner_evaluation."""
+    by_type = scanner["by_type"]
+    modes = scanner["modes"]
+    return [
+        "## 11.7 Scanner on simulated DNS traffic", "",
+        "Measured on a labelled simulated log generated from the test partition "
+        "(`simulate_dns.py`, fixed seed). Scanner uses the strict 0.1% thresholds; "
+        "NXDOMAIN is display-only. These are simulated-traffic numbers, not "
+        "real-world accuracy. The first three tables describe the scanner as it "
+        "runs: the phishing model scores each queried hostname.", "",
+        md_table(["Metric", "Value"], [
+            ["Clients / infected clients", f"{scanner['clients']} / {scanner['infected_clients']}"],
+            ["Ranked clients (min flags = 3)", scanner["ranked_clients"]],
+            ["Client TP / FP / FN / TN",
+             f"{scanner['client_tp']} / {scanner['client_fp']} / "
+             f"{scanner['client_fn']} / {scanner['client_tn']}"],
+            ["Client precision", f"{scanner['client_precision']:.4f}"],
+            ["Client recall", f"{scanner['client_recall']:.4f}"],
+            ["Flagged / true malicious domains",
+             f"{scanner['flagged_domains']} / {scanner['true_malicious_domains']}"],
+            ["Domain precision", f"{scanner['domain_precision']:.4f}"],
+            ["Domain recall", f"{scanner['domain_recall']:.4f}"],
+            ["Benign domains flagged",
+             f"{scanner['benign_domains_flagged']} / {scanner['benign_domains']}"],
+        ]), "",
+        "By infection type:", "",
+        md_table(["Client type", "Clients ranked", "Malicious domains flagged", "Domain recall"],
+                 [[r["type"], f"{r['ranked']} / {r['clients']}",
+                   f"{r['flagged_domains']} / {r['true_domains']}",
+                   f"{r['domain_recall']:.4f}"] for r in by_type.values()]), "",
+        "Benign hostnames flagged by the phishing model, by kind. Synthetic `cdn-` "
+        "prefixes are added by the simulator's CDN-heavy clients; other subdomains "
+        "come from the test hostnames.", "",
+        md_table(["Benign hostname kind", "Hostnames", "Flagged", "Rate"],
+                 [[r["kind"], r["hosts"], r["flagged"], f"{r['rate']:.4f}"]
+                  for r in scanner["benign_hosts"]]), "",
+        "Same log, phishing model given full hostnames (the scanner's behaviour) "
+        "or registered domains only:", "",
+        md_table(["Phishing model input", "Infected clients ranked", "Benign clients ranked",
+                  "DGA domains flagged", "Phishing domains flagged", "Benign domains flagged"],
+                 [[MODE_NAMES[mode], f"{m['client_tp']} / {m['infected_clients']}",
+                   f"{m['client_fp']} / {m['benign_clients']}",
+                   f"{m['by_type']['infected_dga']['flagged_domains']} / "
+                   f"{m['by_type']['infected_dga']['true_domains']}",
+                   f"{m['by_type']['infected_phish']['flagged_domains']} / "
+                   f"{m['by_type']['infected_phish']['true_domains']}",
+                   f"{m['benign_domains_flagged']} / {m['benign_domains']}"]
+                  for mode, m in modes.items()]), "",
+    ]
 
 
 def _git_hash() -> str:
@@ -572,31 +677,7 @@ def main(argv: list[str] | None = None) -> int:
                        [[r["family"], r["recall"]] for r in dga_evasion_rows]),
               "", "![Evasion detection rate](figures/evasion_detection_rate.png)", ""]
 
-    lines += ["## 11.7 Scanner on simulated DNS traffic", "",
-              "Measured on a labelled simulated log generated from the test partition "
-              "(`simulate_dns.py`, fixed seed). Scanner uses the strict 0.1% thresholds; "
-              "NXDOMAIN is display-only. These are simulated-traffic numbers, not "
-              "real-world accuracy.", "",
-              md_table(["Metric", "Value"], [
-                  ["Clients / infected clients", f"{scanner['clients']} / {scanner['infected_clients']}"],
-                  ["Ranked clients (min flags = 3)", scanner["ranked_clients"]],
-                  ["Client TP / FP / FN / TN",
-                   f"{scanner['client_tp']} / {scanner['client_fp']} / "
-                   f"{scanner['client_fn']} / {scanner['client_tn']}"],
-                  ["Client precision", f"{scanner['client_precision']:.4f}"],
-                  ["Client recall", f"{scanner['client_recall']:.4f}"],
-                  ["Flagged / true malicious domains",
-                   f"{scanner['flagged_domains']} / {scanner['true_malicious_domains']}"],
-                  ["Domain precision", f"{scanner['domain_precision']:.4f}"],
-                  ["Domain recall", f"{scanner['domain_recall']:.4f}"],
-              ]), "",
-              "By infection type:", "",
-              md_table(["Client type", "Clients ranked", "Malicious domains flagged",
-                        "Domain recall"],
-                       [[r["type"], f"{r['ranked']} / {r['clients']}",
-                         f"{r['flagged_domains']} / {r['true_domains']}",
-                         f"{r['domain_recall']:.4f}"] for r in scanner["by_type"]]),
-              ""]
+    lines += _scanner_markdown(scanner)
 
     lines += ["## 11.8 Hostname shape (phish_host, seed 42, test split)", "",
               "Share of rows flagged. For benign rows this is the false-positive rate.", "",
