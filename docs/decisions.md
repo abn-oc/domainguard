@@ -98,11 +98,14 @@ assumptions and places where the observed world differed from the handout.
     drop is not evidence of robustness. The code has not been changed.
 22. **Free-hosting rows.** All 13 free-hosting registered domains found in the
     phishing sources are also in the Tranco list, so overlap removal drops them.
-    The splits contain none, and there is no separate free-host result.
+    No phishing row in the splits is on a free host, and there is no separate
+    free-host result. Some benign hosts are (78 in training, 11 in validation,
+    none in test).
 23. **Manifest after a skipped download.** If `tranco.csv` already exists and
     `--force` is not given, the file is kept but the manifest records the latest
     list ID, URL and download time. Use `--force`, or check the SHA-256. The code
-    has not been changed.
+    has not been changed for that list. The subdomain list keeps its recorded
+    entry when skipped.
 24. **Corrections made 2026-11-29.** Three bugs affected earlier results:
     - The scanner scored `example` instead of each simulated DGA name, and the
       simulator labels omitted the suffix, so no DGA detection was counted.
@@ -122,3 +125,38 @@ assumptions and places where the observed world differed from the handout.
 
     `docs/results.md` for the corrected run was generated from commit `bca2524`,
     which contains the fixes.
+25. **Benign hosts for the phishing models (departs from the handout's source).**
+    Benign phishing rows were bare registered domains, so the model flagged every
+    benign test host given a `blog.`, `docs.` or `en.` prefix. They now come from
+    the Tranco list that keeps subdomains, dated like the main list (`Y82QG`).
+    - Hosts are sampled uniformly. Keeping one per registered domain would have
+      cut the non-`www` subdomain share to about 10% or less; in training it is
+      now 21%, against 24% for phishing.
+    - Only hosts under a domain in the main list are used, so the phishing rows
+      and overlap removal are unchanged. Reverse-DNS (`.arpa`) names are dropped.
+    - Several benign rows may share a registered domain (88,837 domains across
+      105,000 training rows). A domain's hosts stay in one split.
+    - Domains in the DGA validation and test sets are excluded from phishing
+      training. Before, this overlap was avoided only because two samplers used
+      the same seed.
+    - The n-gram model counts each domain's label once and holds all hosts of a
+      domain out together.
+    - The DGA data and model are unchanged.
+26. **Effect of item 25.** One-off comparison of the seed-42 `phish_host` models
+    on the new test split (not part of `results.md`):
+
+    | | Bare-domain benign data | Subdomain benign data |
+    |---|---|---|
+    | Benign FPR at the model's own 1% threshold | 0.2206 | 0.0097 |
+    | Benign hosts with a subdomain flagged | 1.0000 | 0.0182 |
+    | Recall | 0.4121 | 0.2490 |
+    | Precision | 0.6513 | 0.9625 |
+    | AUC | 0.6960 | 0.8242 |
+
+    The old model could not reach 1% FPR on this split: the lowest rate found by
+    re-choosing its threshold on the new validation data was 0.0871, because many
+    scores tie at 1.0. Headline recall and F1 are lower than in item 24 because
+    those were measured on benign data without subdomains.
+
+    `docs/results.md` was generated from commit `ac99e3b`, which contains the
+    changes for item 25.

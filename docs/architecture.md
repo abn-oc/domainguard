@@ -26,7 +26,7 @@ flowchart LR
 |---|---|
 | `normalize.py` | One canonical parser (host, registered domain, SLD, TLD, path, query, flags). An unrecognised last label is treated as the suffix. Never raises. |
 | `features.py` | Fixed-order numeric features in named groups so ablations can drop a group. |
-| `ngram.py` | Add-one-smoothed character trigram score; out-of-fold for benign training rows. |
+| `ngram.py` | Add-one-smoothed character trigram score; out-of-fold for benign training rows, with hosts of one domain held out together. |
 | `models.py` | Train/save/load/score three random forests. Artifacts store feature order, thresholds and metadata sidecars. |
 | `thresholds.py` | 1% and 0.1% FPR thresholds chosen on benign validation scores; flag when `score >= threshold`. |
 | `dga/generators.py` | Five output-shape families, seeded and collision-checked against benign data. |
@@ -47,6 +47,8 @@ flowchart LR
 
 ## Data flow notes
 
+- Benign rows for the phishing models are hostnames from the Tranco list that
+  keeps subdomains. The DGA benign side uses labels from the main Tranco list.
 - The CLI and web checker pass only the hostname to the phishing models; the
   scanner passes only the registered domain.
 - Splits are grouped by registered domain: a domain cannot appear in both train

@@ -23,32 +23,31 @@ The table is filled from `docs/results.md` after the full multi-seed run.
 
 | Proposal target | Measured value | Met? |
 |---|---|---|
-| Phishing F1 above 0.95 at about 1% FPR | `phish_host` F1 0.5793 ± 0.0007, recall 0.4115 at test FPR 0.0091 ± 0.0002 (5 seeds) | Missed |
+| Phishing F1 above 0.95 at about 1% FPR | `phish_host` F1 0.3965 ± 0.0017, recall 0.2497 at test FPR 0.0097 ± 0.0002 (5 seeds) | Missed |
 | DGA works on unseen families at about 1% FPR | Leave-one-family-out mean recall 0.3006 (rand_alnum 0.3615, hex 0.1816, cv_pronounceable 0.0000, sparse_digits 0.9586, dict_join 0.0013); benign FPR 0.0064–0.0127 | Missed |
 | Evasion tests reported honestly | 6 URL rewrites and 4 dictionary-style DGA families reported in §11.6; 3 of the rewrites cannot change the score | Met, with limits |
-| CLI, DNS scanner and web demo run offline | 54 tests pass, including sockets and HTTP blocked during check/scan; web demo binds 127.0.0.1 with debug off | Met |
+| CLI, DNS scanner and web demo run offline | 58 tests pass, including sockets and HTTP blocked during check/scan; web demo binds 127.0.0.1 with debug off | Met |
 
 ## What does not work
 
-- **Phishing F1 target missed by a wide margin.** `phish_host` detects 41% of
-  phishing test rows at the 1% threshold and 32% at the 0.1% threshold. At 1%
-  attack prevalence its computed precision at the 1% threshold is 0.31.
-- **The phishing model mostly separates data shapes.** Benign rows are bare
-  registered domains. In one-off checks of the seed-42 model (not part of
-  `results.md`):
-  - Every phishing test host with a subdomain was flagged at the 1% threshold,
-    against 23% of those without one.
-  - Benign test domains were flagged at 0.9% as they are, 100% with `blog.`,
-    `docs.` or `en.` prefixed, and 20% with `www.`.
-
-  So the measured FPR does not apply to real traffic, where benign subdomains
-  are normal, and the 41% recall overstates what the model learned about names.
-  Fixing this needs benign data with realistic hostnames.
-- **Ablations do not isolate that effect.** The largest F1 drops for
-  `phish_host` are n-gram (0.028), length (0.025) and brand (0.012). Dropping
-  the `subdomain` group changes F1 by under 0.002, because length features also
-  reveal a subdomain.
-- **`phish_full` is a comparison only.** It reaches F1 0.8083 against 0.5793.
+- **Phishing F1 target missed by a wide margin.** `phish_host` detects 25% of
+  phishing test rows at the 1% threshold and 12% at the 0.1% threshold, where
+  the test FPR (0.0013) is also above target. At 1% attack prevalence its
+  computed precision at the 1% threshold is 0.21. A hostname alone carries
+  limited evidence in this feature set.
+- **Subdomains still matter more than they should** (`results.md` §11.8, seed
+  42). Benign test hosts are flagged at 0.75% without a subdomain and 1.82% with
+  one. Phishing hosts are flagged at 18% and 45%. Prefixes added to benign
+  domains give false-positive rates of 8–9% for `blog.` and `docs.` and 16% for
+  `login.`. Added prefixes are artificial combinations, so those rates are
+  stress tests rather than traffic estimates.
+- **The benign data is popular hostnames, not browsing.** The Tranco subdomain
+  list mixes websites with service and content-delivery hostnames, so the
+  measured FPR may differ on real traffic. Benign rows still have no path,
+  query, port or userinfo.
+- **Ablations.** The largest F1 drops for `phish_host` are n-gram (0.043),
+  length (0.039), brand (0.025) and keywords (0.013).
+- **`phish_full` is a comparison only.** It reaches F1 0.7405 against 0.3965.
   The training data has no benign path or query, so this gain does not show
   better detection.
 - **External DGA gap.** Recall on the held-out ExtraHop sample is 0.2026,
@@ -59,19 +58,18 @@ The table is filled from `docs/results.md` after the full multi-seed run.
   for three of the four evasion families and 0.4350 for `dict_join_three`.
 - **Evasion rewrites show less than their number suggests.** `percent` does not
   change the string, and `case` and `path` cannot change a host-only score.
-  `hyphen` (0.4190 to 0.4980) and `homoglyph` (0.4190 to 0.5120) increased
-  detection. `subdomain` raised it to 1.0000, which reflects the data problem
-  above rather than resistance to evasion.
+  `subdomain` (0.2625 to 0.4750), `hyphen` (to 0.3790) and `homoglyph` (to
+  0.3020) all increased detection, so none of them evaded the model.
 - **The scanner is much weaker on phishing than on DGAs.** On the simulated log
-  it ranked 19 of 20 infected clients and no benign client. It flagged 62% of
+  it ranked 19 of 20 infected clients and no benign client. It flagged 61% of
   DGA domains (10 of 10 clients) but only 9% of phishing domains (9 of 10
-  clients). It scores registered domains only, which removes the subdomain that
-  `phish_host` relies on. Each infected client made 60 malicious queries; fewer
-  queries would rank fewer clients.
+  clients). It scores registered domains only, discarding any subdomain the
+  phishing model could use. Each infected client made 60 malicious queries;
+  fewer queries would rank fewer clients.
 - **Simulated traffic is not real traffic.** The DNS log is generated from the
   held-out test partition with a fixed set of client archetypes. Its benign names
-  are scored as bare registered domains, so it does not expose the subdomain
-  false positives. These results say nothing about real networks, encrypted DNS,
+  are scored as bare registered domains, so it does not measure false positives
+  on subdomains. These results say nothing about real networks, encrypted DNS,
   resolver behaviour, or genuine infection prevalence.
 - **No attribution.** Feature contributions shown by `check` are value × global
   forest importance. They are approximate global explanations, not per-prediction
@@ -107,7 +105,8 @@ The table is filled from `docs/results.md` after the full multi-seed run.
 6. A combined metric hid a complete miss: the scanner caught no DGA client, and
    tests with stand-in models passed. Report each class separately.
 7. A low false-positive rate on benign data that looks unlike real traffic is
-   not a low false-positive rate in use.
+   not a low false-positive rate in use. With bare benign domains the model
+   scored well and flagged every benign subdomain.
 
 ## Reproduce
 

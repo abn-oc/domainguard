@@ -41,8 +41,8 @@ for `check` and `scan`; they are produced by the training command below and are
 never committed.
 
 `check` and the web demo score **only the hostname**: a path or query never
-changes the verdict. The phishing model also flags ordinary subdomains (for
-example `docs.python.org`) as phishing; see the limits below.
+changes the verdict. The phishing model is weak and makes mistakes in both
+directions; see the limits below.
 
 The sample log was built from an earlier data snapshot, so its domains are not
 guaranteed to be unseen by models you train. It is a demo, not a measurement.
@@ -68,6 +68,8 @@ before responding. Input is displayed defanged (`hxxp`, `[.]`).
 # 1. Download the public sources and record hashes (writes data/manifest.json).
 #    Fetches the latest Tranco list and feeds, so numbers differ between dates.
 .venv\Scripts\python.exe -m domainguard.data.download --all
+#    If you downloaded data before the subdomain list was added, run only:
+#    .venv\Scripts\python.exe -m domainguard.data.download --tranco-subdomains
 
 # 2. Clean, dedupe and split
 .venv\Scripts\python.exe -m domainguard.data.build
@@ -102,25 +104,25 @@ Full detail, including every seed, threshold and ablation, is in
 
 | Target | Measured result | Met? |
 |---|---|---|
-| Phishing F1 above 0.95 at about 1% FPR | `phish_host` F1 0.5793 ± 0.0007, recall 0.4115, FPR 0.0091 ± 0.0002 (5 seeds) | Missed |
+| Phishing F1 above 0.95 at about 1% FPR | `phish_host` F1 0.3965 ± 0.0017, recall 0.2497, FPR 0.0097 ± 0.0002 (5 seeds) | Missed |
 | DGA on unseen families at about 1% FPR | Leave-one-family-out mean recall 0.3006 (0.0000–0.9586 across 5 families), benign FPR 0.0064–0.0127; in-domain F1 0.8850 ± 0.0008 at FPR 0.0089 | Missed |
 | Evasion tests reported | 6 URL rewrites and 4 dictionary-style DGA families in `docs/results.md` §11.6; 3 of the rewrites cannot change the score | Met, with limits |
-| CLI / scanner / web demo offline | 54 tests pass, including a network-blocked check/scan test and CSRF/web checks | Met |
+| CLI / scanner / web demo offline | 58 tests pass, including a network-blocked check/scan test and CSRF/web checks | Met |
 
-The dataset snapshot is dated 2026-11-29 (Tranco list `PY4VJ`). Changing the
-feeds changes the numbers.
+The dataset snapshot is dated 2026-11-29 (Tranco lists `PY4VJ` and, with
+subdomains, `Y82QG`). Changing the feeds changes the numbers.
 
 ## Main limits
 
-- **Subdomains are read as phishing.** The benign training data holds only bare
-  registered domains. On benign test domains, `phish_host` flags all of them
-  once `blog.`, `docs.` or `en.` is prefixed, and about 20% with `www.`.
-- **Bare phishing domains are mostly missed:** about 23% are detected at the 1%
-  threshold.
-- **`phish_full` is not a fair comparison.** Its higher F1 (0.8083) comes with
+- **Most phishing is missed.** At the 1% threshold `phish_host` detects 18% of
+  phishing test hosts without a subdomain and 45% of those with one.
+- **Subdomains still raise false positives.** Benign test hosts with a subdomain
+  are flagged at 1.8%, against 0.75% without. Putting `login.` in front of a
+  benign domain gets it flagged 16% of the time.
+- **`phish_full` is not a fair comparison.** Its higher F1 (0.7405) comes with
   data in which no benign row has a path or query.
-- Results published before 2026-11-29 were affected by three bugs, now fixed;
-  see `docs/decisions.md`.
+- Results published before 2026-11-29 were affected by three bugs and by benign
+  data without subdomains; see `docs/decisions.md`.
 
 ## Documentation
 
@@ -132,7 +134,8 @@ feeds changes the numbers.
 
 ## Attribution
 
-Benign domains: [Tranco](https://tranco-list.eu/) list `PY4VJ`.
+Benign domains: [Tranco](https://tranco-list.eu/) list `PY4VJ`; benign hosts for
+the phishing models: Tranco list `Y82QG` (subdomains kept).
 Phishing data: [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database)
 and the [OpenPhish community feed](https://openphish.com/) (academic use; not
 redistributed). External DGA test data:

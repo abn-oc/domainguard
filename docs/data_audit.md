@@ -16,10 +16,8 @@ re-checked on that date.
   takes the latest list rather than a pinned one.
 - Size: 22,693,391 bytes; 1,000,000 rows; SHA-256 begins `48b346214946`.
 - Format verified: `rank,domain` CSV, no header, bare registrable domains.
-- Limitation: benign phishing-model rows therefore have no subdomain, path,
-  query, port or userinfo. In the training split 24.2% of phishing rows have a
-  subdomain and 42.5% a path or query. Models can learn these differences
-  instead of phishing; see `docs/security_analysis.md`.
+- Used for the DGA benign side, for removing overlap from the phishing sources,
+  and to limit and split the benign hosts below.
 - Terms: the site is a research service; it states no single licence for the
   combined list and credits upstream providers (CrUX CC BY 4.0/CC BY-SA 4.0
   depending on source, Majestic CC BY 3.0, Cloudflare Radar CC BY-NC 4.0,
@@ -28,6 +26,21 @@ re-checked on that date.
   list ID. <https://tranco-list.eu/>
 - API note: the `download` field already contains the full 1M prefix; appending
   `/1000000` again gives 404. This differs from the handout's assumed URL form.
+
+## Tranco with subdomains (benign hosts for the phishing models)
+
+- Metadata URL: <https://tranco-list.eu/api/lists/date/20261128?subdomains=true>
+- Download URL: <https://tranco-list.eu/download/Y82QG/1000000>
+- List ID: **Y82QG**, created 2026-11-28T22:00:02 UTC; same date and providers
+  as `PY4VJ`, without the pay-level-domain filter.
+- Size: 25,799,674 bytes; 1,000,000 rows; SHA-256 begins `d20b41dfd57e`.
+- Format: `rank,hostname` CSV, no header. 982,684 hosts remain after keeping
+  those under a `PY4VJ` domain and dropping `.arpa` names.
+- Content: popular hostnames, including service and content-delivery names; not a
+  sample of web browsing.
+- Limitation: rows have no path, query, port or userinfo, while 42.5% of
+  phishing training rows have a path or query.
+- Terms: as for the Tranco list above; the same providers. Not redistributed.
 
 ## Phishing.Database (main phishing source)
 
@@ -97,8 +110,8 @@ product pages: Google Blogger/Sites, Wix, Weebly, WordPress.com, GitHub Pages,
 Netlify, Vercel, Squarespace, Webflow and 000webhost. It is a curated,
 incomplete list, not an authoritative feed. All 13 of these registered domains
 that appear in the phishing sources are also in the Tranco list, so overlap
-removal drops them. The splits contain no free-host rows and no separate result
-is reported.
+removal drops them from the phishing side. No separate free-host result is
+reported. Benign hosts on these domains do occur (78 training, 11 validation).
 
 ## Sources deliberately not used
 

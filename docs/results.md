@@ -1,13 +1,13 @@
 # DomainGuard results
 
-Generated 2026-11-29T13:42:54.383155+00:00 by `scripts/evaluate.py`.
+Generated 2026-11-29T16:28:58.247245+00:00 by `scripts/evaluate.py`.
 
 ## Run metadata
 
 | Item | Value |
 |---|---|
-| Git commit | bca2524cdef34c15f25a3cbf1f576f4991127622 |
-| Data manifest SHA-256 | 37c4a9b8e0a991dc069fece488f692c4df49692ca853c22b911f121608f40d3d |
+| Git commit | ac99e3b302efb223bcdabeb258276b58cee7763b |
+| Data manifest SHA-256 | fb6debcc14affaa8ab51dc65838db76e8f06cda9c347bdc7c7f677086af30734 |
 | Tranco list ID | PY4VJ |
 | Manifest download dates | extrahop: 2026-11-29, openphish: 2026-11-29, phishing_db_domains: 2026-11-29, phishing_db_links: 2026-11-29, tranco: 2026-11-29 |
 | Python | 3.14.10 |
@@ -15,8 +15,8 @@ Generated 2026-11-29T13:42:54.383155+00:00 by `scripts/evaluate.py`.
 | pandas | 3.1.1 |
 | numpy | 2.5.5 |
 | Seeds | 42, 43, 44, 45, 46 |
-| Runtime (seconds) | 1964.0 |
-| Dataset sizes | {"test": {"dga_benign": 22500, "dga_malicious": 22500, "phish_benign": 22500, "phish_malicious": 22500}, "train": {"dga_benign": 105000, "dga_malicious": 105000, "phish_benign": 105000, "phish_malicious": 105000}, "val": {"dga_benign": 22500, "dga_malicious": 22500, "phish_benign": 22500, "phish_malicious": 22500}} |
+| Runtime (seconds) | 2017.9 |
+| Dataset sizes | {"test": {"dga_benign": 22500, "dga_malicious": 22500, "phish_benign": 22500, "phish_benign_domains": 19136, "phish_malicious": 22500}, "train": {"dga_benign": 105000, "dga_malicious": 105000, "phish_benign": 105000, "phish_benign_domains": 88837, "phish_malicious": 105000}, "val": {"dga_benign": 22500, "dga_malicious": 22500, "phish_benign": 22500, "phish_benign_domains": 19671, "phish_malicious": 22500}} |
 | Phishing overlap removed | 4337 |
 | DGA collisions discarded | 0 |
 
@@ -32,25 +32,25 @@ Values are mean ± standard deviation over the configured seeds. Thresholds were
 
 | Precision | Recall | F1 | AUC | FPR | TP | FP | TN | FN | Threshold | Validation FPR |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 0.9784 ± 0.0004 | 0.4115 ± 0.0007 | 0.5793 ± 0.0007 | 0.8463 ± 0.0002 | 0.0091 ± 0.0002 | 9258.0000 ± 15.4013 | 204.6000 ± 3.8262 | 22295.4000 ± 3.8262 | 13242.0000 ± 15.4013 | 0.7919 | 0.0100 |
+| 0.9625 ± 0.0006 | 0.2497 ± 0.0014 | 0.3965 ± 0.0017 | 0.8240 ± 0.0001 | 0.0097 ± 0.0002 | 5617.8000 ± 30.6881 | 219.0000 ± 4.4272 | 22281.0000 ± 4.4272 | 16882.2000 ± 30.6881 | 0.8404 | 0.0100 |
 
 ### phish_host — threshold_0p1pct
 
 | Precision | Recall | F1 | AUC | FPR | TP | FP | TN | FN | Threshold | Validation FPR |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 0.9971 ± 0.0001 | 0.3189 ± 0.0018 | 0.4832 ± 0.0021 | 0.8463 ± 0.0002 | 0.0009 ± 0.0000 | 7175.0000 ± 41.5837 | 20.6000 ± 1.0198 | 22479.4000 ± 1.0198 | 15325.0000 ± 41.5837 | 0.9049 | 0.0010 |
+| 0.9897 ± 0.0010 | 0.1223 ± 0.0042 | 0.2176 ± 0.0066 | 0.8240 ± 0.0001 | 0.0013 ± 0.0002 | 2751.2000 ± 94.0264 | 28.6000 ± 3.6111 | 22471.4000 ± 3.6111 | 19748.8000 ± 94.0264 | 0.9280 | 0.0010 |
 
 ### phish_full — threshold_1pct
 
 | Precision | Recall | F1 | AUC | FPR | TP | FP | TN | FN | Threshold | Validation FPR |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 0.9872 ± 0.0004 | 0.6843 ± 0.0005 | 0.8083 ± 0.0004 | 0.9228 ± 0.0001 | 0.0089 ± 0.0003 | 15397.4000 ± 10.6508 | 199.4000 ± 6.7409 | 22300.6000 ± 6.7409 | 7102.6000 ± 10.6508 | 0.6950 | 0.0100 |
+| 0.9836 ± 0.0006 | 0.5938 ± 0.0009 | 0.7405 ± 0.0006 | 0.9119 ± 0.0002 | 0.0099 ± 0.0004 | 13360.0000 ± 20.7171 | 223.0000 ± 9.0995 | 22277.0000 ± 9.0995 | 9140.0000 ± 20.7171 | 0.7603 | 0.0100 |
 
 ### phish_full — threshold_0p1pct
 
 | Precision | Recall | F1 | AUC | FPR | TP | FP | TN | FN | Threshold | Validation FPR |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 0.9986 ± 0.0001 | 0.6238 ± 0.0016 | 0.7680 ± 0.0012 | 0.9228 ± 0.0001 | 0.0009 ± 0.0001 | 14036.6000 ± 36.3296 | 19.2000 ± 1.4697 | 22480.8000 ± 1.4697 | 8463.4000 ± 36.3296 | 0.8530 | 0.0010 |
+| 0.9981 ± 0.0003 | 0.4942 ± 0.0028 | 0.6611 ± 0.0025 | 0.9119 ± 0.0002 | 0.0009 ± 0.0002 | 11120.4000 ± 63.1588 | 21.2000 ± 3.4293 | 22478.8000 ± 3.4293 | 11379.6000 ± 63.1588 | 0.8974 | 0.0010 |
 
 ### dga — threshold_1pct
 
@@ -68,13 +68,13 @@ Values are mean ± standard deviation over the configured seeds. Thresholds were
 
 | Model | Dropped group | F1 | F1 drop | FPR | FPR change |
 |---|---|---|---|---|---|
-| phish_host | length | 0.5546 | +0.0253 | 0.0098 | +0.0007 |
-| phish_host | charstats | 0.5741 | +0.0058 | 0.0096 | +0.0005 |
-| phish_host | keywords | 0.5747 | +0.0052 | 0.0094 | +0.0002 |
-| phish_host | brand | 0.5683 | +0.0116 | 0.0090 | -0.0001 |
-| phish_host | ngram | 0.5519 | +0.0280 | 0.0083 | -0.0008 |
-| phish_host | subdomain | 0.5814 | -0.0015 | 0.0090 | -0.0001 |
-| phish_host | flags | 0.5792 | +0.0007 | 0.0092 | +0.0000 |
+| phish_host | length | 0.3565 | +0.0392 | 0.0099 | +0.0002 |
+| phish_host | charstats | 0.3910 | +0.0046 | 0.0092 | -0.0004 |
+| phish_host | keywords | 0.3826 | +0.0131 | 0.0100 | +0.0003 |
+| phish_host | brand | 0.3708 | +0.0248 | 0.0094 | -0.0003 |
+| phish_host | ngram | 0.3532 | +0.0425 | 0.0102 | +0.0005 |
+| phish_host | subdomain | 0.3937 | +0.0020 | 0.0095 | -0.0002 |
+| phish_host | flags | 0.3968 | -0.0011 | 0.0096 | -0.0001 |
 | dga | length | 0.8787 | +0.0076 | 0.0097 | +0.0004 |
 | dga | charstats | 0.7927 | +0.0935 | 0.0084 | -0.0010 |
 | dga | ngram | 0.8177 | +0.0685 | 0.0095 | +0.0001 |
@@ -87,18 +87,18 @@ Computed from measured test recall and FPR, not measured directly.
 
 | Model | Threshold | Prevalence | Precision | Recall | FPR |
 |---|---|---|---|---|---|
-| phish_host | 1pct | 1.00% | 0.3137 | 0.4115 | 0.0091 |
-| phish_host | 1pct | 0.10% | 0.0433 | 0.4115 | 0.0091 |
-| phish_host | 1pct | 0.01% | 0.0045 | 0.4115 | 0.0091 |
-| phish_host | 0p1pct | 1.00% | 0.7787 | 0.3189 | 0.0009 |
-| phish_host | 0p1pct | 0.10% | 0.2585 | 0.3189 | 0.0009 |
-| phish_host | 0p1pct | 0.01% | 0.0337 | 0.3189 | 0.0009 |
-| phish_full | 1pct | 1.00% | 0.4382 | 0.6843 | 0.0089 |
-| phish_full | 1pct | 0.10% | 0.0717 | 0.6843 | 0.0089 |
-| phish_full | 1pct | 0.01% | 0.0077 | 0.6843 | 0.0089 |
-| phish_full | 0p1pct | 1.00% | 0.8807 | 0.6238 | 0.0009 |
-| phish_full | 0p1pct | 0.10% | 0.4226 | 0.6238 | 0.0009 |
-| phish_full | 0p1pct | 0.01% | 0.0681 | 0.6238 | 0.0009 |
+| phish_host | 1pct | 1.00% | 0.2058 | 0.2497 | 0.0097 |
+| phish_host | 1pct | 0.10% | 0.0250 | 0.2497 | 0.0097 |
+| phish_host | 1pct | 0.01% | 0.0026 | 0.2497 | 0.0097 |
+| phish_host | 0p1pct | 1.00% | 0.4928 | 0.1223 | 0.0013 |
+| phish_host | 0p1pct | 0.10% | 0.0878 | 0.1223 | 0.0013 |
+| phish_host | 0p1pct | 0.01% | 0.0095 | 0.1223 | 0.0013 |
+| phish_full | 1pct | 1.00% | 0.3770 | 0.5938 | 0.0099 |
+| phish_full | 1pct | 0.10% | 0.0566 | 0.5938 | 0.0099 |
+| phish_full | 1pct | 0.01% | 0.0060 | 0.5938 | 0.0099 |
+| phish_full | 0p1pct | 1.00% | 0.8412 | 0.4942 | 0.0009 |
+| phish_full | 0p1pct | 0.10% | 0.3443 | 0.4942 | 0.0009 |
+| phish_full | 0p1pct | 0.01% | 0.0498 | 0.4942 | 0.0009 |
 | dga | 1pct | 1.00% | 0.4750 | 0.8009 | 0.0089 |
 | dga | 1pct | 0.10% | 0.0823 | 0.8009 | 0.0089 |
 | dga | 1pct | 0.01% | 0.0089 | 0.8009 | 0.0089 |
@@ -150,12 +150,12 @@ Detection rate uses the 1% threshold of `phish_host` (seed 42).
 
 | Transform | Before | After | Drop |
 |---|---|---|---|
-| percent | 0.4190 | 0.4190 | 0.0000 |
-| case | 0.4190 | 0.4190 | 0.0000 |
-| subdomain | 0.4190 | 1.0000 | -0.5810 |
-| path | 0.4190 | 0.4190 | 0.0000 |
-| hyphen | 0.4190 | 0.4980 | -0.0790 |
-| homoglyph | 0.4190 | 0.5120 | -0.0930 |
+| percent | 0.2625 | 0.2625 | 0.0000 |
+| case | 0.2625 | 0.2625 | 0.0000 |
+| subdomain | 0.2625 | 0.4750 | -0.2125 |
+| path | 0.2625 | 0.2625 | 0.0000 |
+| hyphen | 0.2625 | 0.3790 | -0.1165 |
+| homoglyph | 0.2625 | 0.3020 | -0.0395 |
 
 ### Dictionary-style DGAs
 
@@ -179,16 +179,40 @@ Measured on a labelled simulated log generated from the test partition (`simulat
 | Client TP / FP / FN / TN | 19 / 0 / 1 / 20 |
 | Client precision | 1.0000 |
 | Client recall | 0.9500 |
-| Flagged / true malicious domains | 422 / 1190 |
-| Domain precision | 0.9976 |
-| Domain recall | 0.3538 |
+| Flagged / true malicious domains | 415 / 1183 |
+| Domain precision | 0.9928 |
+| Domain recall | 0.3483 |
 
 By infection type:
 
 | Client type | Clients ranked | Malicious domains flagged | Domain recall |
 |---|---|---|---|
-| infected_dga | 10 / 10 | 369 / 594 | 0.6212 |
-| infected_phish | 9 / 10 | 52 / 596 | 0.0872 |
+| infected_dga | 10 / 10 | 360 / 590 | 0.6102 |
+| infected_phish | 9 / 10 | 52 / 593 | 0.0877 |
+
+## 11.8 Hostname shape (phish_host, seed 42, test split)
+
+Share of rows flagged. For benign rows this is the false-positive rate.
+
+| Class | Shape | Rows | Flagged at 1pct | Flagged at 0p1pct |
+|---|---|---|---|---|
+| benign | no subdomain | 16623 | 0.0075 | 0.0009 |
+| benign | www only | 1219 | 0.0066 | 0.0008 |
+| benign | other subdomain | 4658 | 0.0182 | 0.0024 |
+| phishing | no subdomain | 15758 | 0.1839 | 0.0883 |
+| phishing | www only | 1326 | 0.2195 | 0.1078 |
+| phishing | other subdomain | 5416 | 0.4457 | 0.2125 |
+
+Benign test hosts without a subdomain, with a prefix added:
+
+| Prefix | Rows | Flagged at 1pct | Flagged at 0p1pct |
+|---|---|---|---|
+| (none) | 16623 | 0.0075 | 0.0009 |
+| www. | 16623 | 0.0125 | 0.0013 |
+| blog. | 16623 | 0.0827 | 0.0158 |
+| docs. | 16623 | 0.0883 | 0.0161 |
+| en. | 16623 | 0.0221 | 0.0018 |
+| login. | 16623 | 0.1563 | 0.0497 |
 
 ## Figures
 
