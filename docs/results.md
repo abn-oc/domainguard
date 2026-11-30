@@ -1,12 +1,12 @@
 # DomainGuard results
 
-Generated 2026-11-29T22:08:47.463875+00:00 by `scripts/evaluate.py`.
+Generated 2026-11-30T07:58:03.913642+00:00 by `scripts/evaluate.py`.
 
 ## Run metadata
 
 | Item | Value |
 |---|---|
-| Git commit | 9bc27f08506a878fd34804b8756c872969fc7f25 |
+| Git commit | 427605f17689b3a5c09baaacd7bed00ae8b71b36 |
 | Data manifest SHA-256 | fb6debcc14affaa8ab51dc65838db76e8f06cda9c347bdc7c7f677086af30734 |
 | Tranco list ID | PY4VJ |
 | Manifest download dates | extrahop: 2026-11-29, openphish: 2026-11-29, phishing_db_domains: 2026-11-29, phishing_db_links: 2026-11-29, tranco: 2026-11-29 |
@@ -15,7 +15,7 @@ Generated 2026-11-29T22:08:47.463875+00:00 by `scripts/evaluate.py`.
 | pandas | 3.1.1 |
 | numpy | 2.5.5 |
 | Seeds | 42, 43, 44, 45, 46 |
-| Runtime (seconds) | 1826.8 |
+| Runtime (seconds) | 2011.1 |
 | Dataset sizes | {"test": {"dga_benign": 22500, "dga_malicious": 22500, "phish_benign": 22500, "phish_benign_domains": 19136, "phish_malicious": 22500}, "train": {"dga_benign": 105000, "dga_malicious": 105000, "phish_benign": 105000, "phish_benign_domains": 88837, "phish_malicious": 105000}, "val": {"dga_benign": 22500, "dga_malicious": 22500, "phish_benign": 22500, "phish_benign_domains": 19671, "phish_malicious": 22500}} |
 | Phishing overlap removed | 4337 |
 | DGA collisions discarded | 0 |
@@ -150,12 +150,18 @@ Detection rate uses the 1% threshold of `phish_host` (seed 42).
 
 | Transform | Before | After | Drop |
 |---|---|---|---|
-| percent | 0.2625 | 0.2625 | 0.0000 |
 | case | 0.2625 | 0.2625 | 0.0000 |
-| subdomain | 0.2625 | 0.4750 | -0.2125 |
-| path | 0.2625 | 0.2625 | 0.0000 |
-| hyphen | 0.2625 | 0.3790 | -0.1165 |
-| homoglyph | 0.2625 | 0.3020 | -0.0395 |
+| percent | 0.2625 | 0.2625 | 0.0000 |
+| trailing_dot | 0.2625 | 0.2625 | 0.0000 |
+| unicode_form | 0.2625 | 0.2625 | 0.0000 |
+| path_add | 0.2625 | 0.2625 | 0.0000 |
+| drop_subdomain | 0.2625 | 0.1800 | 0.0825 |
+| subdomain_add | 0.2625 | 0.4750 | -0.2125 |
+| keyword_swap | 0.2625 | 0.2410 | 0.0215 |
+| hyphen | 0.2625 | 0.3795 | -0.1170 |
+| sld_digit_sub | 0.2625 | 0.3290 | -0.0665 |
+| unicode_confusable | 0.2625 | 0.5330 | -0.2705 |
+| tld_swap | 0.2625 | 0.2340 | 0.0285 |
 
 ### Dictionary-style DGAs
 

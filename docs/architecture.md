@@ -47,6 +47,9 @@ flowchart LR
 
 ## Data flow notes
 
+- Model files are verified against their sidecar on load, and file writes in
+  `models` and `download` are atomic.
+
 - Benign rows for the phishing models are hostnames from the Tranco list that
   keeps subdomains. The DGA benign side uses labels from the main Tranco list.
 - The CLI, web checker and scanner pass the hostname to the phishing models.

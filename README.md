@@ -81,6 +81,9 @@ before responding. Input is displayed defanged (`hxxp`, `[.]`).
 #    same machine; the first published run recorded about 5.5 hours)
 .venv\Scripts\python.exe -m scripts.evaluate
 
+# Models trained before model files were verified need this once (no retraining):
+#    .venv\Scripts\python.exe -m scripts.train --backfill
+
 # 5. Verify the report exists and has all sections
 .venv\Scripts\python.exe -m scripts.make_report
 
@@ -106,8 +109,8 @@ Full detail, including every seed, threshold and ablation, is in
 |---|---|---|
 | Phishing F1 above 0.95 at about 1% FPR | `phish_host` F1 0.3965 ± 0.0017, recall 0.2497, FPR 0.0097 ± 0.0002 (5 seeds) | Missed |
 | DGA on unseen families at about 1% FPR | Leave-one-family-out mean recall 0.3006 (0.0000–0.9586 across 5 families), benign FPR 0.0064–0.0127; in-domain F1 0.8850 ± 0.0008 at FPR 0.0089 | Missed |
-| Evasion tests reported | 6 URL rewrites and 4 dictionary-style DGA families in `docs/results.md` §11.6; 3 of the rewrites cannot change the score | Met, with limits |
-| CLI / scanner / web demo offline | 64 tests pass, including a network-blocked check/scan test and CSRF/web checks | Met |
+| Evasion tests reported | 12 URL rewrites (5 invariance checks, 7 attacks) and 4 dictionary-style DGA families in `docs/results.md` §11.6 | Met, with limits |
+| CLI / scanner / web demo offline | 624 tests pass, including a network-blocked check/scan test and CSRF/web checks | Met |
 
 The dataset snapshot is dated 2026-11-29 (Tranco lists `PY4VJ` and, with
 subdomains, `Y82QG`). Changing the feeds changes the numbers.

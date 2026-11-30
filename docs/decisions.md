@@ -96,7 +96,7 @@ assumptions and places where the observed world differed from the handout.
     changed the features of 2 phishing training rows.
 21. **Percent-encoding rewrite does nothing.** The `percent` evasion transform
     encodes a letter, and standard encoding leaves letters unchanged. Its zero
-    drop is not evidence of robustness. The code has not been changed.
+    drop was not evidence of robustness. Fixed in item 31.
 22. **Free-hosting rows.** All 13 free-hosting registered domains found in the
     phishing sources are also in the Tranco list, so overlap removal drops them.
     No phishing row in the splits is on a free host, and there is no separate
@@ -193,3 +193,28 @@ assumptions and places where the observed world differed from the handout.
 
     `docs/results.md` was generated from commit `9bc27f0`, which contains the
     changes for items 27 and 28.
+29. **URL canonicalisation.** `normalize` reads URLs as browsers do
+    (backslashes, percent-encoded and Unicode hosts, numeric IPv4) and marks
+    unusable hosts with `invalid_reason`. `check` and the web form also accept
+    defanged input. No training row changed. One validation row and one raw
+    phishing line now count as invalid, so a rebuild would drop that domain and
+    reshuffle the grouped splits. The splits behind the current results were
+    built before this change.
+30. **Model files and scores.** Artefacts are written atomically with a hash and
+    size in the sidecar, checked on load; `scripts.train --backfill` upgrades
+    older ones and `--skip-existing` resumes a run. `models.score` sums trees in
+    a fixed order, which removes the last-bit noise in item 28 (the evaluation's
+    ablation and leave-one-family-out steps still call the forest directly).
+31. **Evasion transforms.** Each edits only what it says (never the suffix except
+    `tld_swap`; userinfo and port are kept). They are split into five invariance
+    checks and seven attacks. `percent` now writes a real escape (replaces
+    item 21).
+32. **DNS logs.** Invalid clients, non-DNS names and IP queries are counted and
+    skipped, and a mostly unusable log produces a warning.
+33. **Downloads and CI.** Downloads are atomic, a kept file is checked against
+    the manifest without network access or relabelling (fixes item 23), Tranco
+    list IDs can be pinned, and GitHub Actions runs the tests.
+
+    Not done: the committed sample log still comes from the older simulator.
+
+    `docs/results.md` was generated from commit `427605f`.

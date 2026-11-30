@@ -27,8 +27,8 @@ The table is filled from `docs/results.md` after the full multi-seed run.
 |---|---|---|
 | Phishing F1 above 0.95 at about 1% FPR | `phish_host` F1 0.3965 ± 0.0017, recall 0.2497 at test FPR 0.0097 ± 0.0002 (5 seeds) | Missed |
 | DGA works on unseen families at about 1% FPR | Leave-one-family-out mean recall 0.3006 (rand_alnum 0.3615, hex 0.1816, cv_pronounceable 0.0000, sparse_digits 0.9586, dict_join 0.0013); benign FPR 0.0064–0.0127 | Missed |
-| Evasion tests reported honestly | 6 URL rewrites and 4 dictionary-style DGA families reported in §11.6; 3 of the rewrites cannot change the score | Met, with limits |
-| CLI, DNS scanner and web demo run offline | 64 tests pass, including sockets and HTTP blocked during check/scan; web demo binds 127.0.0.1 with debug off | Met |
+| Evasion tests reported honestly | 12 URL rewrites (5 invariance checks, 7 attacks) and 4 dictionary-style DGA families reported in §11.6 | Met, with limits |
+| CLI, DNS scanner and web demo run offline | 624 tests pass, including sockets and HTTP blocked during check/scan; web demo binds 127.0.0.1 with debug off | Met |
 
 ## What does not work
 
@@ -58,10 +58,14 @@ The table is filled from `docs/results.md` after the full multi-seed run.
   output.
 - **Dictionary-style DGAs are almost entirely missed.** Recall is 0.0000–0.0120
   for three of the four evasion families and 0.4350 for `dict_join_three`.
-- **Evasion rewrites show less than their number suggests.** `percent` does not
-  change the string, and `case` and `path` cannot change a host-only score.
-  `subdomain` (0.2625 to 0.4750), `hyphen` (to 0.3790) and `homoglyph` (to
-  0.3020) all increased detection, so none of them evaded the model.
+- **Some string edits evade the model.** All five invariance checks (case,
+  percent-encoding, trailing dot, Unicode form, added path) leave detection at
+  0.2625, as they should. Of the seven attacks, three lower it: dropping the
+  subdomain (to 0.1800), swapping the suffix (0.2340) and replacing keywords
+  (0.2410). The other four raise it: added subdomain (0.4750), hyphen (0.3795),
+  digit look-alike (0.3290) and Cyrillic look-alike (0.5330). These rates are
+  over all sampled rows, including rows a transform does not apply to, use one
+  seed, and test one edit at a time, so they understate what an attacker can do.
 - **The scanner is much weaker on phishing than on DGAs.** On the simulated log
   it ranked all 20 infected clients and no benign client. It flagged 62% of DGA
   domains but only 13% of phishing domains (75 of 596). Scoring full hostnames
@@ -76,9 +80,10 @@ The table is filled from `docs/results.md` after the full multi-seed run.
   prefixes are random strings, not real CDN names. These results say nothing
   about real networks, encrypted DNS, resolver behaviour, or genuine infection
   prevalence.
-- **No attribution.** Feature contributions shown by `check` are value × global
-  forest importance. They are approximate global explanations, not per-prediction
-  causal reasons.
+- **No per-input attribution in the tools.** Feature contributions shown by
+  `check` are value × global forest importance, not per-prediction causes.
+  `models.explain` computes an approximate tree-path attribution but `check`
+  and the web demo do not use it yet.
 
 ## Misuse and safety considerations
 
