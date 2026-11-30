@@ -109,6 +109,10 @@ def _split(text: str) -> tuple[str, str, str]:
     if _BARE_IPV6_SHAPE.fullmatch(text) and _ipv6_host(f"[{text}]")[0]:
         return f"[{text}]", "", ""
     if not _SPECIAL_SCHEME.match(text) and not _OTHER_SCHEME.match(text):
+        # A relative path such as '/login' names no host; the special-scheme
+        # rule below would otherwise swallow its slash and read 'login' as one.
+        if text.startswith(("/", "\\")):
+            return "", "", ""
         text = "http://" + text
     special = _SPECIAL_SCHEME.match(text)
     if special:
@@ -207,7 +211,8 @@ def _ipv4_number(part: str) -> int | None:
         radix, digits, part = 8, "01234567", part[1:]
     if not part:
         return 0
-    if len(part) > 32 or any(char not in digits for char in part):
+    # Labels are already capped at 63 characters, so no length limit is needed.
+    if any(char not in digits for char in part):
         return None
     return int(part, radix)
 

@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import random
 import re
+from collections import Counter
 import unicodedata
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 
 import pandas as pd
 import pytest
@@ -72,7 +73,8 @@ URLS = (
     "  http://padded.example.com/x  ",
 )
 
-LABEL_EDITS = ("percent", "hyphen", "sld_digit_sub", "unicode_confusable")
+# percent is not here: normalize() decodes the escape, so the label is unchanged.
+LABEL_EDITS = ("hyphen", "sld_digit_sub", "unicode_confusable")
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 
 
@@ -185,7 +187,7 @@ def test_applicable_examples():
     assert applicable("http://192.168.1.1/", "path_add")
 
 
-@pytest.mark.parametrize("bad", ["", "   ", "http://", "http:///nope"])
+@pytest.mark.parametrize("bad", ["", "   ", "http://", "http:///"])
 def test_no_host_means_no_change(bad):
     for kind in KINDS:
         assert rewrite(bad, kind) == bad
@@ -206,8 +208,8 @@ def test_invariance_checks_keep_the_host_normalize_sees():
         before = normalize(url)
         for kind in ("case", "trailing_dot", "path_add"):
             assert normalize(rewrite(url, kind)).host == before.host, (kind, url)
-        # A browser decodes %XX and lower-cases; normalize() does neither.
-        assert unquote(normalize(rewrite(url, "percent")).host).lower() == before.host, url
+        # normalize() decodes %XX and lower-cases, as a browser does.
+        assert normalize(rewrite(url, "percent")).host == before.host, url
         unicode = normalize(rewrite(url, "unicode_form"))
         assert unicode.host_unicode == before.host_unicode, url
         assert not unicode.has_punycode or unicode.host == before.host, url
@@ -231,13 +233,15 @@ def test_percent_writes_a_real_escape_in_the_registrable_label():
         # One more %XX in the text than before, with upper-case hex digits.
         assert len(re.findall(r"%[0-9A-F]{2}", after_url)) == \
             len(re.findall(r"%[0-9A-F]{2}", url)) + 1, url
-        escape = re.search(r"%([0-9a-f]{2})", after.sld_label)
-        assert escape and chr(int(escape.group(1), 16)).isalpha(), url
-        assert unquote(after.sld_label).lower() == before.sld_label, url
+        added = Counter(re.findall(r"%([0-9A-F]{2})", after_url)) - Counter(re.findall(r"%([0-9A-F]{2})", url))
+        assert len(added) == 1 and chr(int(next(iter(added)), 16)).isalpha(), url
+        # normalize() decodes the escape, so the host is unchanged.
+        assert after.host == before.host and after.sld_label == before.sld_label, url
     assert changed >= 25
     assert rewrite("http://user@Example.com:8080/x", "percent") == "http://user@%45xample.com:8080/x"
     # Browsers decode before IDNA processing, so an xn-- label may be encoded.
     assert rewrite("http://xn--bcher-kva.de/", "percent") == "http://%78n--bcher-kva.de/"
+    assert normalize("http://%78n--bcher-kva.de/").host == "xn--bcher-kva.de"
 
 
 def test_label_edits_change_only_the_registrable_label():
@@ -265,15 +269,16 @@ def test_unicode_confusable_yields_a_non_ascii_host():
         if not applicable(url, "unicode_confusable"):
             continue
         changed += 1
-        before = normalize(url).host
-        after = normalize(rewrite(url, "unicode_confusable")).host
+        before = normalize(url).host_unicode
+        result = normalize(rewrite(url, "unicode_confusable"))
+        after = result.host_unicode
         assert not after.isascii(), url
         # Exactly one letter changed, to a Cyrillic one, and the name is a
-        # real IDN: it encodes to an xn-- label.
+        # real IDN: normalize() encodes it to an xn-- label.
         changed_letters = [b for a, b in zip(before, after) if a != b]
         assert len(after) == len(before), url
         assert [unicodedata.name(ch).split()[0] for ch in changed_letters] == ["CYRILLIC"], url
-        assert "xn--" in after.encode("idna").decode("ascii"), url
+        assert result.has_punycode and "xn--" in result.host, url
     assert changed >= 20
 
 
@@ -373,3 +378,22 @@ def test_rules_hold_on_phishing_test_urls():
             assert _outside_host(after) == _expected_outside_host(url, kind), (kind, url, after)
             if kind in ATTACK_KINDS and kind != "tld_swap":
                 assert _keeps_suffix_userinfo_and_port(url, after), (kind, url, after)
+
+
+def test_attacks_never_leave_an_invalid_or_reserved_name():
+    long_label = "c" + "e" * 61  # 62 characters; a Cyrillic swap pushes its xn-- form past 63
+    url = f"http://{long_label}.com/"
+    assert normalize(url).registered_domain
+    assert not applicable(url, "unicode_confusable")
+    # A hyphen in the middle would give "ab--cd"; the 3rd-4th position pair is
+    # reserved for xn-- style labels, so a neighbouring position is used.
+    for label in ("ab-cd", "abc-d", "xy-z"):
+        edited = normalize(rewrite(f"http://{label}.com/", "hyphen")).sld_label
+        assert edited[2:4] != "--" and edited.count("-") == label.count("-") + 1, edited
+
+
+def test_keyword_swap_only_spares_keywords_inside_a_brand():
+    # 'login' overlaps 'paypal' only at the shared 'l'; it is not inside it.
+    assert rewrite("http://paypalogin.com/", "keyword_swap") == "http://paypahome.com/"
+    assert rewrite("http://paypal-secure.com/", "keyword_swap") == "http://paypal-safe.com/"
+    assert not applicable("http://paypal.com/", "keyword_swap")

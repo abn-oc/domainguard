@@ -23,6 +23,7 @@ import json
 import os
 import re
 import sys
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -72,7 +73,8 @@ def _content_length(response) -> int | None:
     value = getattr(response, "headers", {}).get("Content-Length")
     if value is None:
         return None
-    if not str(value).strip().isdigit():
+    text = str(value).strip()
+    if not (text.isascii() and text.isdigit()):
         raise DownloadError(f"server sent an invalid Content-Length: {value!r}")
     return int(value)
 
@@ -194,8 +196,17 @@ def _keep_existing(manifest: dict, name: str, path: Path, compressed: bool = Fal
                 f"{path.name} is recorded with {key} {entry.get(key)!r}, not {value!r}; "
                 "use --force to download it again")
     size = _file_size(path)
-    sha, _ = _sha256_and_rows(path, compressed=compressed)
-    if sha != entry.get("sha256") or size != entry.get("size_bytes", size):
+    mismatch = (f"{path.name} does not match its manifest entry '{name}'; "
+                "use --force to download it again")
+    # The size is checked first: it is cheap and catches a truncated file,
+    # which would otherwise fail inside the gzip reader with a bare error.
+    if size != entry.get("size_bytes", size):
+        raise DownloadError(f"{mismatch} (size {size}, recorded {entry.get('size_bytes')})")
+    try:
+        sha, _ = _sha256_and_rows(path, compressed=compressed)
+    except (OSError, EOFError, zlib.error) as exc:
+        raise DownloadError(f"{mismatch} ({type(exc).__name__}: {exc})") from exc
+    if sha != entry.get("sha256"):
         raise DownloadError(
             f"{path.name} does not match its manifest entry '{name}' "
             f"(sha256 {sha[:12]}..., recorded {str(entry.get('sha256'))[:12]}...); "

@@ -287,19 +287,24 @@ def test_train_backfill_covers_every_saved_artifact(models_dir, trained, monkeyp
 
 
 def test_skip_existing_trains_only_missing_or_broken_models(models_dir, trained, monkeypatch):
-    for seed in (42, 43):
+    for seed in (42, 43, 45):
         _save(trained, seed)
     _truncate(models_dir / "dga_seed43.joblib")  # broken; seed 44 is missing
+    # Seed 45 keeps its size but one byte changed: only the hash check finds it.
+    path = models_dir / "dga_seed45.joblib"
+    data = bytearray(path.read_bytes())
+    data[len(data) // 2] ^= 0xFF
+    path.write_bytes(bytes(data))
     calls: list[tuple[str, int]] = []
     monkeypatch.setattr(train.models, "train_model",
                         lambda name, seed: calls.append((name, seed)))
-    argv = ["--models", "dga", "--seeds", "42", "43", "44", "--skip-existing"]
+    argv = ["--models", "dga", "--seeds", "42", "43", "44", "45", "--skip-existing"]
     assert train.main(argv) == 0
-    assert calls == [("dga", 43), ("dga", 44)]
+    assert calls == [("dga", 43), ("dga", 44), ("dga", 45)]
 
     calls.clear()
     assert train.main(argv[:-1]) == 0  # without the flag every seed is trained
-    assert calls == [("dga", 42), ("dga", 43), ("dga", 44)]
+    assert calls == [("dga", 42), ("dga", 43), ("dga", 44), ("dga", 45)]
 
 
 @pytest.fixture(scope="module")

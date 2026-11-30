@@ -470,3 +470,27 @@ def test_allow_network_marker_leaves_sockets_untouched():
     assert "connect" not in vars(socket.socket)
     assert socket.create_connection.__module__ == "socket"
     assert socket.getaddrinfo.__module__ == "socket"
+
+
+@pytest.mark.parametrize("payload", [b"", b"not gzip at all", b"\x1f\x8b\x08\x00truncated"])
+def test_damaged_existing_gzip_asks_for_force(tmp_path, monkeypatch, payload):
+    from domainguard.data import download
+
+    path = tmp_path / "extrahop.json.gz"
+    path.write_bytes(payload)
+    manifest = {"extrahop": {"sha256": "0" * 64, "size_bytes": len(payload)}}
+    with pytest.raises(download.DownloadError, match="--force"):
+        download._keep_existing(manifest, "extrahop", path, compressed=True)
+    manifest["extrahop"]["size_bytes"] = len(payload) + 1  # truncated file
+    with pytest.raises(download.DownloadError, match="size"):
+        download._keep_existing(manifest, "extrahop", path, compressed=True)
+
+
+def test_non_ascii_digit_content_length_is_rejected():
+    from domainguard.data import download
+
+    class Response:
+        headers = {"Content-Length": "²"}
+
+    with pytest.raises(download.DownloadError):
+        download._content_length(Response())

@@ -102,5 +102,6 @@ def test_scan_page_lists_flagged_hostnames_escaped(client, tmp_path, monkeypatch
     text = client.get("/scan/sample").get_data(as_text=True)
     section = text.split("Hostnames flagged by the phishing model", 1)[1]
     assert "login.evil.com" in section and "www.ok.com" not in section
-    assert "&lt;i&gt;x.evil.com" in section
+    # '<i>x.evil.com' is not a DNS name: it is counted as invalid, never shown.
+    assert "x.evil.com" not in section
     assert "<i>x" not in text

@@ -658,3 +658,12 @@ def test_scan_matches_the_scanner_before_strict_validation_on_valid_logs(
         assert (report["usable_records"] + report["malformed_lines"]
                 + report["invalid_names"] + report["ip_queries"]) == lines
         assert report["warning"] == ""
+
+
+def test_format_table_cleans_columns_printed_without_a_format_spec():
+    report = {"ranked_clients": [{
+        "client": "10.0.0.1", "flagged_domains": "3\x1b[2J", "flagged_queries": "4\x07",
+        "flagged_share": 0.5, "nxdomain_rate": 0.25,
+    }]}
+    table = dns_scan.format_table(report)
+    assert "\x1b" not in table and "\x07" not in table

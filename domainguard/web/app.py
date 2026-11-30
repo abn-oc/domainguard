@@ -16,7 +16,7 @@ from flask import Flask, redirect, render_template, request, session, url_for
 
 from .. import config, models
 from ..cli import DISPLAY_THRESHOLD
-from ..normalize import defang, normalize
+from ..normalize import defang, normalize, refang
 from ..scanner.dns_scan import scan_log
 
 ALLOWED_UPLOAD_SUFFIXES = {".log", ".txt", ".csv", ".json"}
@@ -53,9 +53,10 @@ def create_app() -> Flask:
             if not _csrf_ok():
                 return "Invalid CSRF token", 400
             value = request.form.get("value", "")
-            norm = normalize(value)
-            if not norm.host:
-                error = "Enter a URL or domain name."
+            norm = normalize(refang(value))
+            if not norm.host or norm.invalid_reason:
+                error = "Enter a URL or domain name" + (
+                    f" ({norm.invalid_reason})." if norm.invalid_reason else ".")
             else:
                 result = {
                     "input": defang(norm.raw),

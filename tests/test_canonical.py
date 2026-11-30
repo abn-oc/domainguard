@@ -204,6 +204,9 @@ ORDINARY = [
 
 def test_ordinary_list_is_varied():
     assert len(ORDINARY) >= 60
+    joined = " ".join(ORDINARY)
+    for marker in ("/", "?", ":8", "@", "[", "xn--", ".co.uk", "www.", "HTTP", ".com."):
+        assert marker in joined, marker
     assert len(set(ORDINARY)) == len(ORDINARY)
 
 
@@ -564,3 +567,15 @@ def test_fuzz_never_raises():
         if ":" not in norm.host:   # IPv6 addresses keep their colons
             assert len(norm.host) <= 253
             assert not set(norm.host) & set(" #%/:<>?@[\\]^|")
+
+
+def test_relative_path_names_no_host():
+    for raw in ("/login", "//evil.com", "\\evil.com", "/\\evil.com"):
+        assert normalize(raw).host == "", raw
+
+
+def test_zero_padded_numeric_ipv4_is_an_address():
+    # Leading zeros mean octal (0...0127 is 87) and 0x0...07f is hex 127, as in browsers.
+    assert normalize("http://" + "0" * 40 + "127.0.0.1/").host == "87.0.0.1"
+    norm = normalize("http://0x" + "0" * 40 + "7f.0.0.1/")
+    assert norm.is_ip_host and norm.host == "127.0.0.1"

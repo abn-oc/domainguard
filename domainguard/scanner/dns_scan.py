@@ -76,8 +76,9 @@ def scan_log(path: str | Path, fmt: str = "auto", min_flags: int = 3,
         if is_ip_literal(query):
             ip_queries += 1
             continue
-        name = dns_query_name(query)
-        norm = normalize(name) if name else None
+        # dns_query_name only decides validity; the name is scored through
+        # normalize(), exactly as `check` scores it (including IDNA encoding).
+        norm = normalize(query) if dns_query_name(query) else None
         # A valid name always has a registered domain; the second test only
         # makes sure nothing is ever skipped without being counted.
         if norm is None or not norm.registered_domain or norm.is_ip_host:

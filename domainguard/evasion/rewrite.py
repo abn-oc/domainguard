@@ -169,20 +169,24 @@ def _cut(url: str) -> _Host | None:
     written = text[host_start:end].split(":", 1)[0]       # before any port
     stripped = written.strip()
     core = stripped.rstrip(".")
-    # normalize() strips whitespace and trailing dots, then lower-cases. If
-    # that does not give its host back, the span is not trusted.
-    if core.lower() != norm.host or len(core) != len(norm.host):
+    # The written host must normalise, on its own, to the host normalize()
+    # found; that also covers Unicode hosts, which normalize() IDNA-encodes.
+    # Percent escapes are refused: an edit could split one.
+    if not core or "%" in core or normalize(core).host != norm.host:
         return None
     core_start = host_start + len(written) - len(written.lstrip())
     dots = stripped[len(core):]
 
     labels = tuple(core.split("."))
+    encoded = norm.host.split(".")  # the same labels as normalize() reports them
+    if len(labels) != len(encoded):
+        return None
     # An unrecognised suffix is the last label, as in normalize().
     suffix_size = norm.tld.count(".") + 1 if norm.tld else 1
     sld = len(labels) - suffix_size - 1
-    if sld < 0 or not labels[sld] or labels[sld].lower() != norm.sld_label:
+    if sld < 0 or not labels[sld] or encoded[sld] != norm.sld_label:
         return None
-    if norm.tld and ".".join(labels[sld + 1:]).lower() != norm.tld:
+    if norm.tld and ".".join(encoded[sld + 1:]) != norm.tld:
         return None
     return _Host(
         head=lead + text[:core_start],
@@ -228,7 +232,7 @@ def _swap_keywords(label: str) -> str:
     brands = _brand_spans(lower)
     pieces, last = [], 0
     for match in _KEYWORD.finditer(lower):
-        if any(match.start() < end and start < match.end() for start, end in brands):
+        if any(start <= match.start() and match.end() <= end for start, end in brands):
             continue
         pieces += [label[last:match.start()], KEYWORD_SWAPS[match.group()]]
         last = match.end()
@@ -285,7 +289,14 @@ def _hyphen(host: _Host) -> str:
     if len(label) < 2 or _is_idna(label):
         return host.text
     middle = len(label) // 2
-    return host.with_sld(label[:middle] + "-" + label[middle:])
+    # Positions 3-4 holding "--" are reserved for xn-- style labels (RFC 5891),
+    # so registries refuse them; try the neighbouring positions instead.
+    for index in (middle, middle + 1, middle - 1):
+        if 0 < index < len(label):
+            edited = label[:index] + "-" + label[index:]
+            if edited[2:4] != "--":
+                return host.with_sld(edited)
+    return host.text
 
 
 def _sld_digit_sub(host: _Host) -> str:
@@ -344,7 +355,14 @@ def rewrite(url: str, kind: str) -> str:
     if host is None:
         return url
     new = _HOST_TRANSFORMS[kind](host)
-    return url if new == host.text else host.head + new + host.tail
+    if new == host.text:
+        return url
+    result = host.head + new + host.tail
+    # An attack must leave a name that could exist: an edit that makes the
+    # host invalid (a label over 63 characters once IDNA-encoded) does not apply.
+    if kind in ATTACK_KINDS and not normalize(result).registered_domain:
+        return url
+    return result
 
 
 def applicable(url: str, kind: str) -> bool:

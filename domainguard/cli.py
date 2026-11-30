@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import config, models
 from .data.simulate_dns import simulate
-from .normalize import defang, normalize
+from .normalize import defang, normalize, refang
 from .scanner import dns_scan
 
 DISPLAY_THRESHOLD = "threshold_1pct"
@@ -20,9 +20,11 @@ def _flag_line(model_name: str, score: float, threshold: float) -> str:
 
 
 def check(value: str, model_names=("phish_host", "dga"), as_json: bool = False) -> int:
-    norm = normalize(value)
-    if not norm.host:
-        message = {"error": "input is not a URL or domain"}
+    # Analysts paste defanged indicators (hxxp, [.]); undo that here only.
+    norm = normalize(refang(value))
+    if not norm.host or norm.invalid_reason:
+        reason = norm.invalid_reason or "no host found"
+        message = {"error": f"input is not a URL or domain: {reason}"}
         print(json.dumps(message) if as_json else message["error"])
         return 2
     loaded = {name: models.load_model(name) for name in model_names}

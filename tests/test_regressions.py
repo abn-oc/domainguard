@@ -200,7 +200,10 @@ def test_cli_exit_codes(monkeypatch):
 
     assert cli.main(["check", "http://benign.com", "--json"]) == 0
     assert cli.main(["check", "http://phish.example", "--json"]) == 1
-    assert cli.main(["check", "hxxps://bad[.]example/login", "--json"]) == 2
+    # Defanged input is refanged at the boundary and scored.
+    assert cli.main(["check", "hxxps://phish[.]example/login", "--json"]) == 1
+    assert cli.main(["check", "http://a..b/", "--json"]) == 2  # empty middle label
+    assert cli.main(["check", "", "--json"]) == 2
 
 
 def test_committed_sample_log_is_small():
