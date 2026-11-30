@@ -67,19 +67,30 @@ def test_brand_fuzzy_cache_matches_literal_implementation():
 
 
 def test_rewrite_transforms_are_fixed_string_edits():
-    url = "http://Example.com/Login?a=1"
+    # The old transforms dropped userinfo and port, put /index.html after the
+    # query, left 'percent' as a no-op and turned '.com' into '.c0m'.
+    url = "http://user@secure.Example.com:8080/Login?a=1#top"
     expected = (
-        "http://example.com/Login?a=1",
-        "http://EXAMPLE.COM/Login?a=1",
-        "http://login.example.com/Login?a=1",
-        "http://Example.com/Login?a=1/index.html",
-        "http://exa-mple.com/Login?a=1",
-        "http://example.c0m/Login?a=1",
+        "http://user@SECURE.EXAMPLE.COM:8080/Login?a=1#top",        # case
+        "http://user@secure.%45xample.com:8080/Login?a=1#top",      # percent
+        "http://user@secure.Example.com.:8080/Login?a=1#top",       # trailing_dot
+        url,                                                        # unicode_form
+        "http://user@secure.Example.com:8080/Login/index.html?a=1#top",  # path_add
+        "http://user@Example.com:8080/Login?a=1#top",               # drop_subdomain
+        "http://user@login.secure.Example.com:8080/Login?a=1#top",  # subdomain_add
+        "http://user@safe.Example.com:8080/Login?a=1#top",          # keyword_swap
+        "http://user@secure.Exa-mple.com:8080/Login?a=1#top",       # hyphen
+        "http://user@secure.3xample.com:8080/Login?a=1#top",        # sld_digit_sub
+        # unicode_confusable: the capital E becomes the Cyrillic capital IE.
+        "http://user@secure.\N{CYRILLIC CAPITAL LETTER IE}xample.com:8080/Login?a=1#top",
+        "http://user@secure.Example.net:8080/Login?a=1#top",        # tld_swap
     )
     assert tuple(rewrite(url, kind) for kind in KINDS) == expected
+    assert rewrite("http://xyz.com/", "sld_digit_sub") == "http://xyz.com/"  # never 'xyz.c0m'
     assert rewrite("", "case") == ""  # no host means no transformation
-    with pytest.raises(ValueError):
-        rewrite(url, "unknown")
+    for old_kind in ("unknown", "subdomain", "path", "homoglyph"):
+        with pytest.raises(ValueError):
+            rewrite(url, old_kind)
 
 
 def test_train_model_returns_documented_result_contract(tmp_path, monkeypatch):
