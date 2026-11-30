@@ -584,7 +584,7 @@ def main(argv: list[str] | None = None) -> int:
             ["Data snapshot", (build_meta.get("snapshot") or {}).get("name", "not recorded")],
             ["Snapshot descriptor SHA-256",
              (build_meta.get("snapshot") or {}).get("sha256", "not recorded")],
-            ["Tranco list IDs", ", ".join(
+            ["Tranco list IDs", (
                 f"{build_meta.get('tranco_list_id')} / "
                 f"{build_meta.get('tranco_subdomains_list_id')}")],
             ["Manifest download dates", ", ".join(

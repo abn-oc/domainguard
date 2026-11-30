@@ -7,7 +7,8 @@ assumptions and places where the observed world differed from the handout.
    Python 3.14.7 (and 3.12) but no 3.11 interpreter, so the project was built
    and tested on 3.14. `requirements.txt` is pinned to the versions that
    passed the test suite there. No 3.11-specific behaviour is used. The 2026-11-29
-   results were produced on Python 3.14.10.
+   results were produced on Python 3.14.10; the current snapshot results on
+   Python 3.14.7 on Windows.
 2. **Tranco download URL and pinning.** The API metadata field `download`
    already includes the 1M prefix (`.../download/<id>/1000000`). Appending
    another `/1000000` returns 404, so the downloader uses the field directly.
@@ -129,7 +130,8 @@ assumptions and places where the observed world differed from the handout.
 25. **Benign hosts for the phishing models (departs from the handout's source).**
     Benign phishing rows were bare registered domains, so the model flagged every
     benign test host given a `blog.`, `docs.` or `en.` prefix. They now come from
-    the Tranco list that keeps subdomains, dated like the main list (`Y82QG`).
+    the Tranco list that keeps subdomains, currently pinned as `8PN2V` in the
+    2026-11-30 snapshot.
     - Hosts are sampled uniformly. Keeping one per registered domain would have
       cut the non-`www` subdomain share to about 10% or less; in training it is
       now 21%, against 24% for phishing.

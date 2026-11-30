@@ -23,7 +23,7 @@ under no formal licence (the repository deliberately has no LICENSE file).
 
 The project was built and tested on Python 3.14.7 (Python 3.11 was not available
 in the build environment; see `docs/decisions.md`). The current results were
-produced on Python 3.14.10 on Linux.
+produced on Python 3.14.7 on Windows.
 
 The commands below use Windows paths. On Linux or macOS, replace
 `.venv\Scripts\python.exe` with `.venv/bin/python`.
@@ -77,8 +77,9 @@ before responding. Input is displayed defanged (`hxxp`, `[.]`).
 # 3. Train five seeds (about 30 minutes on a 12-core, 8 GB machine)
 .venv\Scripts\python.exe -m scripts.train
 
-# 4. Evaluate and regenerate docs/results.md plus figures (30-55 minutes on the
-#    same machine; the first published run recorded about 5.5 hours)
+# 4. Evaluate and regenerate docs/results.md plus figures (about 3.7 hours on
+#    the machine that produced the current results; the first published run
+#    recorded about 5.5 hours)
 .venv\Scripts\python.exe -m scripts.evaluate
 
 # Models trained before model files were verified need this once (no retraining):
@@ -97,7 +98,7 @@ before responding. Input is displayed defanged (`hxxp`, `[.]`).
 ```
 
 Data, models, raw logs and `results_raw/` are gitignored. The word list is
-fetched from the pinned URL during download and is not committed. The
+committed because its license (The Unlicense) permits redistribution. The
 `snapshots/` descriptors are committed: they contain only source IDs and hashes,
 never raw data.
 
@@ -108,8 +109,8 @@ Full detail, including every seed, threshold and ablation, is in
 
 | Target | Measured result | Met? |
 |---|---|---|
-| Phishing F1 above 0.95 at about 1% FPR | `phish_host` F1 0.3965 ± 0.0017, recall 0.2497, FPR 0.0097 ± 0.0002 (5 seeds) | Missed |
-| DGA on unseen families at about 1% FPR | Leave-one-family-out mean recall 0.3006 (0.0000–0.9586 across 5 families), benign FPR 0.0064–0.0127; in-domain F1 0.8850 ± 0.0008 at FPR 0.0089 | Missed |
+| Phishing F1 above 0.95 at about 1% FPR | `phish_host` F1 0.3814 ± 0.0032, recall 0.2381, FPR 0.0104 ± 0.0002 (5 seeds) | Missed |
+| DGA on unseen families at about 1% FPR | Leave-one-family-out mean recall 0.3141 (0.0007–0.9703 across 5 families), benign FPR 0.0068–0.0129; in-domain F1 0.8881 ± 0.0004 at FPR 0.0098 | Missed |
 | Evasion tests reported | 12 URL rewrites (5 invariance checks, 7 attacks) and 4 dictionary-style DGA families in `docs/results.md` §11.6 | Met, with limits |
 | CLI / scanner / web demo offline | 630 tests pass, including a network-blocked check/scan test and CSRF/web checks | Met |
 
@@ -120,14 +121,15 @@ changes the numbers.
 
 ## Main limits
 
-- **Most phishing is missed.** At the 1% threshold `phish_host` detects 18% of
-  phishing test hosts without a subdomain and 45% of those with one.
+- **Most phishing is missed.** At the 1% threshold `phish_host` detects 17% of
+  phishing test hosts without a subdomain and 44% of those with one.
 - **Subdomains still raise false positives.** Benign test hosts with a subdomain
-  are flagged at 1.8%, against 0.75% without. Putting `login.` in front of a
-  benign domain gets it flagged 16% of the time.
+  are flagged at 2.2%, against 0.84% without. Putting `login.` in front of a
+  benign domain gets it flagged 13% of the time.
 - **The scanner catches few phishing domains.** On a simulated DNS log it flags
-  13% of phishing domains (and 62% of DGA domains) while scoring full hostnames.
-- **`phish_full` is not a fair comparison.** Its higher F1 (0.7405) comes with
+  8.6% of phishing domains (and 69.7% of DGA domains) while scoring full
+  hostnames.
+- **`phish_full` is not a fair comparison.** Its higher F1 (0.7331) comes with
   data in which no benign row has a path or query.
 - Results published before 2026-11-29 were affected by three bugs and by benign
   data without subdomains; see `docs/decisions.md`.
