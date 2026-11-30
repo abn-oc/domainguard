@@ -1,0 +1,45 @@
+# Runs the unit tests on every push and pull request.
+# No secrets and no data downloads: tests that need data/ skip, and
+# tests/conftest.py blocks network access during the test run.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+          cache: pip
+
+      - name: Install
+        run: |
+          pip install -r requirements.txt
+          pip install -e .
+
+      # "python -m" puts the repository root on sys.path, as in the README;
+      # the tests import the scripts package, which is not installed.
+      - name: Test
+        run: python -m pytest -q
+
+      - name: Fail if the tests changed the working tree
+        run: |
+          git diff --exit-code
+          status="$(git status --porcelain)"
+          if [ -n "$status" ]; then
+            echo "Files changed or created by the run:"
+            echo "$status"
+            exit 1
+          fi
