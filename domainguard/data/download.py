@@ -1,17 +1,20 @@
 """Download public data sources and record a verifiable manifest.
 
-Downloads are idempotent, fail loudly, and never fall back to a different
-source. All downloaded bytes stay in the gitignored data/ directory.
+Downloads are idempotent, fail loudly, and never follow a moving target. Every
+run is pinned by a committed snapshot descriptor under ``snapshots/``; the
+newest descriptor is used unless --snapshot names another one. All downloaded
+bytes stay in the gitignored data/ directory.
 
 - Every file is streamed to '<name>.part' and renamed over the destination only
   when it is complete, so an interrupted download never leaves a partial file.
 - A file that is already there is kept without any network call. It is re-hashed
-  and must match its manifest entry, which stays exactly as it was; otherwise
-  the run stops and asks for --force (docs/decisions.md, item 23).
-- The Tranco lists can be pinned by ID (--tranco-list-id,
-  --tranco-subdomains-list-id). Without a pin the latest list is used, and the
-  list with subdomains is the one dated like the main list.
-- The ExtraHop file must match the SHA-256 and size named by its Git LFS pointer.
+  and must match both its manifest entry and the snapshot's size and hash;
+  otherwise the run stops and asks for --force (docs/decisions.md, item 23).
+- The snapshot pins both Tranco list IDs, the Phishing.Database commit, the
+  ExtraHop pointer commit and LFS object, and the word-list commit. There is no
+  fallback to "latest" or "master" when a snapshot is in use.
+- The ExtraHop file must match the SHA-256 and size named by its Git LFS pointer
+  and by the snapshot.
 """
 
 from __future__ import annotations
@@ -30,6 +33,8 @@ from urllib.request import Request, urlopen
 
 from .. import config
 from ..fileio import atomic_write_text
+from .snapshot import (SnapshotError, file_sha256, load_snapshot,
+                       resolve_path)
 
 CHUNK = 1024 * 1024
 USER_AGENT = {"User-Agent": "DomainGuard/0.1"}
@@ -177,13 +182,15 @@ def _needs_download(path: Path, force: bool) -> bool:
 
 
 def _keep_existing(manifest: dict, name: str, path: Path, compressed: bool = False,
-                   **expected) -> None:
-    """Accept a file that is already there only if it matches its manifest entry.
+                   expected_size: int | None = None,
+                   expected_sha256: str | None = None, **expected) -> None:
+    """Accept a file that is already there only if every recorded pin matches.
 
     No network call is made. A newer list ID or download time would describe a
     different file, so a matching entry is kept exactly as it was. A missing
     entry, a different hash or size, or a different pinned value (for example
-    ``list_id``) raises and asks for --force.
+    ``list_id``) raises and asks for --force. When a snapshot is in use, its
+    size and hash are checked in addition to the manifest's.
     """
     entry = manifest.get(name)
     if entry is None:
@@ -211,6 +218,14 @@ def _keep_existing(manifest: dict, name: str, path: Path, compressed: bool = Fal
             f"{path.name} does not match its manifest entry '{name}' "
             f"(sha256 {sha[:12]}..., recorded {str(entry.get('sha256'))[:12]}...); "
             "use --force to download it again")
+    if expected_size is not None and size != expected_size:
+        raise DownloadError(
+            f"{path.name} is {size} bytes, but the snapshot pins {expected_size}; "
+            "use --force to download it again")
+    if expected_sha256 is not None and sha != expected_sha256:
+        raise DownloadError(
+            f"{path.name} has SHA-256 {sha[:12]}..., but the snapshot pins "
+            f"{expected_sha256[:12]}...; use --force to download it again")
     print(f"  skip {path.name} (exists and matches the manifest; use --force to redownload)")
 
 
@@ -264,15 +279,48 @@ def _check_recorded_prefix(entry: dict, prefix: int, path: Path) -> None:
             "use --force to download it again")
 
 
+def _check_snapshot_tranco(meta: dict, entry: dict) -> None:
+    """The API metadata must describe the exact list the snapshot pinned."""
+    for key in ("list_id", "created_on"):
+        if key in entry and meta.get(key) != entry[key]:
+            raise DownloadError(
+                f"Tranco metadata {key} is {meta.get(key)!r}, but the snapshot "
+                f"pins {entry[key]!r}")
+    if meta.get("download") and meta["download"] != entry["url"]:
+        raise DownloadError(
+            f"Tranco metadata names {meta['download']!r}, but the snapshot pins "
+            f"{entry['url']!r}")
+
+
+def _snapshot_list_id(entry: dict | None, list_id: str | None) -> str | None:
+    if entry is None:
+        return list_id
+    pinned = entry["list_id"]
+    if list_id is not None and list_id != pinned:
+        raise DownloadError(
+            f"list ID {list_id!r} conflicts with the snapshot's {pinned!r}")
+    return pinned
+
+
 def download_tranco(force: bool = False, prefix: int = 1_000_000,
-                    list_id: str | None = None) -> None:
-    """Download the Tranco list: the pinned ``list_id``, or else the latest one."""
+                    list_id: str | None = None,
+                    entry: dict | None = None) -> None:
+    """Download the Tranco list pinned by ``entry``, or by an explicit list ID."""
+    list_id = _snapshot_list_id(entry, list_id)
+    pinned_url = None if entry is None else entry["url"]
+    if pinned_url is not None and pinned_url.rsplit("/", 1)[-1] != str(prefix):
+        raise DownloadError(
+            f"snapshot URL {pinned_url!r} is not the top {prefix}")
+    expected_size = None if entry is None else entry["size_bytes"]
+    expected_sha256 = None if entry is None else entry["sha256"]
     manifest = _load_manifest()
     destination = config.RAW_DIR / "tranco.csv"
     if not _needs_download(destination, force):
         if "tranco" in manifest:
             _check_recorded_prefix(manifest["tranco"], prefix, destination)
-        _keep_existing(manifest, "tranco", destination, list_id=list_id)
+        _keep_existing(manifest, "tranco", destination, list_id=list_id,
+                       expected_size=expected_size,
+                       expected_sha256=expected_sha256)
         return
     if list_id:
         metadata_url = TRANCO_ID_META_URL.format(list_id=valid_list_id(list_id))
@@ -281,11 +329,16 @@ def download_tranco(force: bool = False, prefix: int = 1_000_000,
     meta = _fetch_json(metadata_url)
     if list_id:
         _check_pinned(meta, list_id, subdomains=False)
-    # The API's download field already names the full (1M) prefix.
-    download_url = (meta["download"] if prefix == 1_000_000
-                    else meta["download"].rsplit("/", 1)[0] + f"/{prefix}")
+    if entry is not None:
+        _check_snapshot_tranco(meta, entry)
+        download_url = pinned_url
+    else:
+        # The API's download field already names the full (1M) prefix.
+        download_url = (meta["download"] if prefix == 1_000_000
+                        else meta["download"].rsplit("/", 1)[0] + f"/{prefix}")
     print(f"  Tranco list {meta['list_id']}: {download_url}")
-    _stream(download_url, destination)
+    _stream(download_url, destination, expected_size=expected_size,
+            expected_sha256=expected_sha256)
     _record(
         manifest, "tranco", "Tranco", download_url, destination,
         0, list_id=meta["list_id"], created_on=meta.get("created_on"),
@@ -295,12 +348,18 @@ def download_tranco(force: bool = False, prefix: int = 1_000_000,
     _save_manifest(manifest)
 
 
-def download_tranco_subdomains(force: bool = False, list_id: str | None = None) -> None:
-    """Download the subdomain-keeping Tranco list: pinned, or dated like the main list."""
+def download_tranco_subdomains(force: bool = False, list_id: str | None = None,
+                               entry: dict | None = None) -> None:
+    """Download the subdomain-keeping Tranco list pinned by ``entry``."""
+    list_id = _snapshot_list_id(entry, list_id)
+    expected_size = None if entry is None else entry["size_bytes"]
+    expected_sha256 = None if entry is None else entry["sha256"]
     manifest = _load_manifest()
     destination = config.RAW_DIR / "tranco-subdomains.csv"
     if not _needs_download(destination, force):
-        _keep_existing(manifest, "tranco_subdomains", destination, list_id=list_id)
+        _keep_existing(manifest, "tranco_subdomains", destination, list_id=list_id,
+                       expected_size=expected_size,
+                       expected_sha256=expected_sha256)
         return
     if list_id:
         metadata_url = TRANCO_ID_META_URL.format(list_id=valid_list_id(list_id))
@@ -311,55 +370,52 @@ def download_tranco_subdomains(force: bool = False, list_id: str | None = None) 
     meta = _fetch_json(metadata_url)
     if list_id:
         _check_pinned(meta, list_id, subdomains=True)
-    print(f"  Tranco list with subdomains {meta['list_id']}: {meta['download']}")
-    _stream(meta["download"], destination)
+    if entry is not None:
+        _check_snapshot_tranco(meta, entry)
+    download_url = meta["download"] if entry is None else entry["url"]
+    print(f"  Tranco list with subdomains {meta['list_id']}: {download_url}")
+    _stream(download_url, destination, expected_size=expected_size,
+            expected_sha256=expected_sha256)
     _record(
-        manifest, "tranco_subdomains", "Tranco (with subdomains)", meta["download"],
+        manifest, "tranco_subdomains", "Tranco (with subdomains)", download_url,
         destination, 0, list_id=meta["list_id"], created_on=meta.get("created_on"),
         metadata_url=metadata_url, configuration=meta.get("configuration"),
     )
     _save_manifest(manifest)
 
 
-def download_phishing_db(force: bool = False) -> None:
+def download_phishing_db(force: bool = False,
+                         entries: dict[str, dict] | None = None) -> None:
+    """Download the two ACTIVE files, pinned by ``entries`` when given."""
     manifest = _load_manifest()
-    for name, url in (
+    for name, legacy_url in (
         ("phishing_db_links", config.PHISHING_DB_LINKS_URL),
         ("phishing_db_domains", config.PHISHING_DB_DOMAINS_URL),
     ):
+        entry = None if entries is None else entries[name]
+        url = legacy_url if entry is None else entry["url"]
+        expected_size = None if entry is None else entry["size_bytes"]
+        expected_sha256 = None if entry is None else entry["sha256"]
         destination = config.RAW_DIR / Path(url).name
         if not _needs_download(destination, force):
-            _keep_existing(manifest, name, destination)
+            pins = {} if entry is None else {"commit": entry["commit"]}
+            _keep_existing(manifest, name, destination,
+                           expected_size=expected_size,
+                           expected_sha256=expected_sha256, **pins)
             continue
         print(f"  {name}: {url}")
-        _stream(url, destination)
-        _record(
-            manifest, name, "Phishing.Database", url, destination, 0,
-            repo="Phishing-Database/Phishing.Database",
-            last_commit_utc=_github_commit_date(
+        _stream(url, destination, expected_size=expected_size,
+                expected_sha256=expected_sha256)
+        extra = {"repo": "Phishing-Database/Phishing.Database"}
+        if entry is None:
+            extra["last_commit_utc"] = _github_commit_date(
                 "Phishing-Database/Phishing.Database", Path(url).name
-            ),
-        )
+            )
+        else:
+            extra["commit"] = entry["commit"]
+        _record(manifest, name, "Phishing.Database", url, destination, 0, **extra)
         # Saved per file, so a failure on the second file keeps the first entry.
         _save_manifest(manifest)
-
-
-def download_openphish(force: bool = False) -> None:
-    """Terms checked first; see docs/data_audit.md."""
-    manifest = _load_manifest()
-    destination = config.RAW_DIR / "openphish-feed.txt"
-    if not _needs_download(destination, force):
-        _keep_existing(manifest, "openphish", destination)
-        return
-    print(f"  openphish: {config.OPENPHISH_FEED_URL}")
-    _stream(config.OPENPHISH_FEED_URL, destination)
-    _record(
-        manifest, "openphish", "OpenPhish community feed",
-        config.OPENPHISH_FEED_URL, destination, 0,
-        terms_url=config.OPENPHISH_TERMS_URL,
-        redistribution="prohibited; raw file stays in gitignored data/raw/",
-    )
-    _save_manifest(manifest)
 
 
 def _parse_lfs_pointer(text: str) -> tuple[str, int]:
@@ -390,57 +446,94 @@ def _lfs_download_url(oid: str, size: int) -> str:
     return batch["objects"][0]["actions"]["download"]["href"]
 
 
-def download_extrahop(force: bool = False) -> None:
+def download_extrahop(force: bool = False, entry: dict | None = None) -> None:
     """Resolve the Git LFS pointer through GitHub's batch API, then download.
 
     The pointer's oid is the SHA-256 of the .gz file and its size is the file's
     length, so both are checked before the file is kept and both are recorded
     as ``lfs_oid`` and ``lfs_size``. The manifest's ``sha256`` and
-    ``row_count`` describe the decompressed bytes, as before.
+    ``row_count`` describe the decompressed bytes, as before. With a snapshot
+    entry, the pointer URL is the pinned commit and the pointer and the
+    decompressed rows must match the pins.
     """
     manifest = _load_manifest()
     destination = config.RAW_DIR / "extrahop.json.gz"
+    expected_sha256 = None if entry is None else entry["sha256"]
     if not _needs_download(destination, force):
-        _keep_existing(manifest, "extrahop", destination, compressed=True)
+        pins = {} if entry is None else {"lfs_oid": entry["lfs_oid"]}
+        _keep_existing(manifest, "extrahop", destination, compressed=True,
+                       expected_size=None if entry is None else entry["lfs_size"],
+                       expected_sha256=expected_sha256, **pins)
         return
-    pointer = _fetch(EXTRAHOP_POINTER_URL).decode("utf-8", errors="replace")
+    pointer_url = EXTRAHOP_POINTER_URL if entry is None else entry["pointer_url"]
+    pointer = _fetch(pointer_url).decode("utf-8", errors="replace")
     oid, size = _parse_lfs_pointer(pointer)
+    if entry is not None and (oid, size) != (entry["lfs_oid"], entry["lfs_size"]):
+        raise DownloadError(
+            f"ExtraHop pointer names {oid} ({size} bytes), but the snapshot pins "
+            f"{entry['lfs_oid']} ({entry['lfs_size']} bytes)")
     href = _lfs_download_url(oid, size)
     print(f"  ExtraHop LFS object {oid[:12]}... ({size} bytes)")
     _stream(href, destination, expected_size=size, expected_sha256=oid)
+    extra = {}
+    if entry is not None:
+        extra["commit"] = entry["commit"]
     _record(
         manifest, "extrahop", "ExtraHop DGA dataset", config.EXTRAHOP_REPO_URL,
         destination, 0, compressed=True, license="MIT",
         usage="external test only; never used for training",
         pointer_filename="dga-training-data-encoded.json.gz",
-        pointer_url=EXTRAHOP_POINTER_URL, lfs_oid=oid, lfs_size=size,
+        pointer_url=pointer_url, lfs_oid=oid, lfs_size=size,
         hash_note="sha256 and row_count are of the decompressed bytes; "
                   "lfs_oid is the SHA-256 of the .gz file",
+        **extra,
     )
+    if entry is not None:
+        record = manifest["extrahop"]
+        if record["sha256"] != entry["sha256"]:
+            raise DownloadError(
+                f"ExtraHop decompressed SHA-256 is {record['sha256']}, but the "
+                f"snapshot pins {entry['sha256']}; use --force to download it again")
+        if record["row_count"] != entry["row_count"]:
+            raise DownloadError(
+                f"ExtraHop has {record['row_count']} decompressed rows, but the "
+                f"snapshot pins {entry['row_count']}; use --force to download it again")
     _save_manifest(manifest)
 
 
-def download_wordlist(force: bool = False) -> None:
+def download_wordlist(force: bool = False, entry: dict | None = None) -> None:
     """Unlicensed ('The Unlicense') word list, committed to the repository.
 
-    It has no manifest entry: git records which version is used, and the
-    committed copy differs from the download by its line endings
-    (docs/data_audit.md). An existing copy is kept without a network call.
+    It has no manifest entry: git records which version is used. Its pin is the
+    SHA-256 of the LF-normalised bytes, so a checkout that converts line endings
+    still verifies (docs/data_audit.md). An existing copy is kept without a
+    network call after the pin is checked.
     """
     destination = config.ROOT / "domainguard" / "dga" / "wordlist.txt"
     if not _needs_download(destination, force):
+        if entry is not None:
+            sha = file_sha256(destination, normalize_newlines=True)
+            if sha != entry["sha256"]:
+                raise DownloadError(
+                    f"{destination.name} has normalized SHA-256 {sha[:12]}..., "
+                    f"but the snapshot pins {entry['sha256'][:12]}...; "
+                    "use --force to download it again")
         print(f"  skip {destination.name} (committed file; use --force to redownload)")
         return
-    print(f"  wordlist: {config.WORDLIST_URL}")
-    _stream(config.WORDLIST_URL, destination)
+    url = config.WORDLIST_URL if entry is None else entry["url"]
+    print(f"  wordlist: {url}")
+    _stream(url, destination)
+    if entry is not None:
+        if "size_bytes" in entry and _file_size(destination) != entry["size_bytes"]:
+            raise DownloadError(
+                f"{destination.name} is {_file_size(destination)} bytes, but the "
+                f"snapshot pins {entry['size_bytes']}; use --force to download it again")
+        sha = file_sha256(destination, normalize_newlines=True)
+        if sha != entry["sha256"]:
+            raise DownloadError(
+                f"{destination.name} has normalized SHA-256 {sha}, but the "
+                f"snapshot pins {entry['sha256']}; use --force to download it again")
     print(f"  wordlist: {_file_size(destination)} bytes")
-
-
-def _list_id_argument(value: str) -> str:
-    try:
-        return valid_list_id(value)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -450,41 +543,36 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tranco", action="store_true")
     parser.add_argument("--tranco-subdomains", action="store_true")
     parser.add_argument("--phishing-db", action="store_true")
-    parser.add_argument("--openphish", action="store_true")
     parser.add_argument("--extrahop", action="store_true")
     parser.add_argument("--wordlist", action="store_true")
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--force", action="store_true")
-    parser.add_argument("--prefix", type=int, default=1_000_000,
-                        help="Tranco prefix to download (default 1000000)")
-    parser.add_argument("--tranco-list-id", metavar="ID", type=_list_id_argument,
-                        help="pin this Tranco list (default: the latest list)")
-    parser.add_argument("--tranco-subdomains-list-id", metavar="ID", type=_list_id_argument,
-                        help="pin this Tranco list with subdomains "
-                             "(default: the one dated like the main list)")
+    parser.add_argument("--snapshot", metavar="PATH",
+                        help="pinned descriptor (default: the newest file in snapshots/)")
     args = parser.parse_args(argv)
     if not any([args.tranco, args.tranco_subdomains, args.phishing_db,
-                args.openphish, args.extrahop, args.wordlist, args.all]):
+                args.extrahop, args.wordlist, args.all]):
         parser.error("choose at least one source")
-    # A pin for a source that is not being downloaded would be silently ignored.
-    if args.tranco_list_id and not (args.all or args.tranco):
-        parser.error("--tranco-list-id needs --tranco or --all")
-    if args.tranco_subdomains_list_id and not (args.all or args.tranco_subdomains):
-        parser.error("--tranco-subdomains-list-id needs --tranco-subdomains or --all")
+    try:
+        sources = load_snapshot(args.snapshot)["sources"]
+    except SnapshotError as exc:
+        parser.error(str(exc))
 
     try:
         if args.all or args.tranco:
-            download_tranco(args.force, args.prefix, list_id=args.tranco_list_id)
+            download_tranco(args.force, entry=sources["tranco"])
         if args.all or args.tranco_subdomains:
-            download_tranco_subdomains(args.force, list_id=args.tranco_subdomains_list_id)
+            download_tranco_subdomains(args.force, entry=sources["tranco_subdomains"])
         if args.all or args.phishing_db:
-            download_phishing_db(args.force)
-        if args.all or args.openphish:
-            download_openphish(args.force)
+            download_phishing_db(
+                args.force,
+                entries={name: sources[name]
+                         for name in ("phishing_db_links", "phishing_db_domains")},
+            )
         if args.all or args.extrahop:
-            download_extrahop(args.force)
+            download_extrahop(args.force, entry=sources["extrahop"])
         if args.all or args.wordlist:
-            download_wordlist(args.force)
+            download_wordlist(args.force, entry=sources["wordlist"])
     except Exception as exc:
         print(f"DOWNLOAD FAILED: {exc}", file=sys.stderr)
         return 1

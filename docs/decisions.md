@@ -8,13 +8,12 @@ assumptions and places where the observed world differed from the handout.
    and tested on 3.14. `requirements.txt` is pinned to the versions that
    passed the test suite there. No 3.11-specific behaviour is used. The 2026-11-29
    results were produced on Python 3.14.10.
-2. **Tranco download URL.** The API metadata field `download` already includes
-   the 1M prefix (`.../download/<id>/1000000`). Appending another `/1000000`
-   returns 404. The downloader uses the field directly for the default prefix.
-   The downloader resolves the **latest** list; it
-   does not pin an ID. The list used is recorded in `data/manifest.json` and
-   `docs/results.md`: `PY4VJ` (created 2026-11-28) for the current results,
-   `8PW6V` for the first build.
+2. **Tranco download URL and pinning.** The API metadata field `download`
+   already includes the 1M prefix (`.../download/<id>/1000000`). Appending
+   another `/1000000` returns 404, so the downloader uses the field directly.
+   The list is **pinned by ID** in the committed snapshot: `648JX` for the main
+   list and `8PN2V` for the subdomain list in `snapshots/2026-11-30.json`. The
+   downloader no longer resolves the latest list at run time.
 3. **Tranco API instead of the `tranco` package.** The handout allows either.
    Direct HTTP calls to the documented API avoid an extra dependency and make
    the exact URL and list ID available for the manifest.
@@ -27,9 +26,10 @@ assumptions and places where the observed world differed from the handout.
 5. **Historical phishing list unavailable.** `ALL-phishing-links.lst` is not in
    the GitHub repository and the official phish.co.za mirror returned HTTP
    503. We did not substitute an unverified mirror. Both ACTIVE files (links
-   and domains) are used, plus OpenPhish where its terms allow. The ACTIVE
-   links file's last commit is 2025-12-22, so staleness is reported rather
-   than hidden.
+   and domains) are used at a pinned commit. The ACTIVE links file's last
+   commit is 2025-12-22, so staleness is reported rather than hidden.
+   Optional feeds that only expose a rolling window are not used, because they
+   cannot be reconstructed later (item 34).
 6. **Phishing deduplication.** Full normalized URL deduplication is followed by
    keeping one row per registered domain, preferring link rows over bare domain
    rows. This is a stronger form of the handout's "within each split" rule and
@@ -102,11 +102,11 @@ assumptions and places where the observed world differed from the handout.
     No phishing row in the splits is on a free host, and there is no separate
     free-host result. Some benign hosts are (78 in training, 11 in validation,
     none in test).
-23. **Manifest after a skipped download.** If `tranco.csv` already exists and
-    `--force` is not given, the file is kept but the manifest records the latest
-    list ID, URL and download time. Use `--force`, or check the SHA-256. The code
-    has not been changed for that list. The subdomain list keeps its recorded
-    entry when skipped.
+23. **Manifest after a skipped download.** A file that already exists is kept
+    without a network call, but only after its size, SHA-256, manifest entry and
+    snapshot pins are checked. Nothing is relabelled. A mismatch asks for
+    `--force`; it never records a newer list ID over an older file. This fixes
+    the behaviour described in earlier drafts of this item.
 24. **Corrections made 2026-11-29.** Three bugs affected earlier results:
     - The scanner scored `example` instead of each simulated DGA name, and the
       simulator labels omitted the suffix, so no DGA detection was counted.
@@ -212,9 +212,30 @@ assumptions and places where the observed world differed from the handout.
 32. **DNS logs.** Invalid clients, non-DNS names and IP queries are counted and
     skipped, and a mostly unusable log produces a warning.
 33. **Downloads and CI.** Downloads are atomic, a kept file is checked against
-    the manifest without network access or relabelling (fixes item 23), Tranco
-    list IDs can be pinned, and GitHub Actions runs the tests.
+    the manifest without network access or relabelling (fixes item 23), all
+    sources are pinned by a snapshot (item 34), and GitHub Actions runs the
+    tests.
 
     Not done: the committed sample log still comes from the older simulator.
 
     `docs/results.md` was generated from commit `427605f`.
+34. **Reproducible snapshot.** A run now starts from
+    `snapshots/2026-11-30.json`, which pins the Tranco list IDs, the
+    Phishing.Database commit, the ExtraHop commit and LFS object, and the word
+    list, plus the size and SHA-256 of every file.
+    - The descriptor contains no raw data, so it is committed and pushed. Raw
+      files stay in gitignored `data/`, and old snapshots are left alone.
+    - `download --all` uses the newest descriptor by default. There is no
+      fallback to Tranco "latest", GitHub `master` or a floating LFS pointer; a
+      mismatch is a hard error.
+    - `build` re-hashes `data/raw`, checks every manifest pin and the committed
+      word list, and records the descriptor name and hash in
+      `data/processed/build_meta.json`. Model sidecars copy that record.
+    - Optional feeds with no historical endpoint are not used: pinning a
+      rolling window would be misleading, and the handout makes them optional.
+      Phishing.Database supplies both phishing files.
+    - The word-list pin is line-ending independent because a git checkout may
+      convert CRLF. The ExtraHop LFS oid hashes the `.gz`; `sha256` and
+      `row_count` describe the decompressed bytes.
+    - Rotating the snapshot means a new dated file and regenerated results; see
+      `snapshots/README.md`.

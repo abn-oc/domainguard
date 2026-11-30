@@ -12,8 +12,8 @@ under no formal licence (the repository deliberately has no LICENSE file).
 
 - Three random-forest detectors: `phish_host` (primary, host features),
   `phish_full` (host + path/query comparison), and `dga` (second-level label).
-- A scripted data pipeline that records the Tranco list ID and file hashes, with
-  grouped 70/15/15 splits by registered domain.
+- A scripted data pipeline pinned by a committed snapshot descriptor, with
+  grouped 70/15/15 splits by registered domain and hashes checked before use.
 - An evaluation suite covering ablations, prevalence, leave-one-family-out DGA,
   an external real-data test, string-only evasion, and a simulated DNS scanner.
 - A streaming DNS-log scanner, a labelled-log simulator, a CLI and a two-page
@@ -66,13 +66,13 @@ before responding. Input is displayed defanged (`hxxp`, `[.]`).
 
 ```bash
 # 1. Download the public sources and record hashes (writes data/manifest.json).
-#    Fetches the latest Tranco list and feeds, so numbers differ between dates.
-.venv\Scripts\python.exe -m domainguard.data.download --all
-#    If you downloaded data before the subdomain list was added, run only:
-#    .venv\Scripts\python.exe -m domainguard.data.download --tranco-subdomains
+#    Sources are pinned by snapshots/2026-11-30.json; the newest descriptor is
+#    used when --snapshot is omitted, so the files are the same on any date.
+#    The download fails if a server returns different bytes.
+.venv\Scripts\python.exe -m domainguard.data.download --all --snapshot snapshots/2026-11-30.json
 
-# 2. Clean, dedupe and split
-.venv\Scripts\python.exe -m domainguard.data.build
+# 2. Verify data/raw against the snapshot, then clean, dedupe and split
+.venv\Scripts\python.exe -m domainguard.data.build --snapshot snapshots/2026-11-30.json
 
 # 3. Train five seeds (about 30 minutes on a 12-core, 8 GB machine)
 .venv\Scripts\python.exe -m scripts.train
@@ -96,9 +96,10 @@ before responding. Input is displayed defanged (`hxxp`, `[.]`).
 .venv\Scripts\python.exe -m pytest -q
 ```
 
-Data, models, raw logs and `results_raw/` are gitignored. OpenPhish's feed is
-never committed or redistributed. The word list is committed because its
-license (The Unlicense) permits redistribution.
+Data, models, raw logs and `results_raw/` are gitignored. The word list is
+fetched from the pinned URL during download and is not committed. The
+`snapshots/` descriptors are committed: they contain only source IDs and hashes,
+never raw data.
 
 ## Measured results summary
 
@@ -110,10 +111,12 @@ Full detail, including every seed, threshold and ablation, is in
 | Phishing F1 above 0.95 at about 1% FPR | `phish_host` F1 0.3965 ± 0.0017, recall 0.2497, FPR 0.0097 ± 0.0002 (5 seeds) | Missed |
 | DGA on unseen families at about 1% FPR | Leave-one-family-out mean recall 0.3006 (0.0000–0.9586 across 5 families), benign FPR 0.0064–0.0127; in-domain F1 0.8850 ± 0.0008 at FPR 0.0089 | Missed |
 | Evasion tests reported | 12 URL rewrites (5 invariance checks, 7 attacks) and 4 dictionary-style DGA families in `docs/results.md` §11.6 | Met, with limits |
-| CLI / scanner / web demo offline | 624 tests pass, including a network-blocked check/scan test and CSRF/web checks | Met |
+| CLI / scanner / web demo offline | 630 tests pass, including a network-blocked check/scan test and CSRF/web checks | Met |
 
-The dataset snapshot is dated 2026-11-29 (Tranco lists `PY4VJ` and, with
-subdomains, `Y82QG`). Changing the feeds changes the numbers.
+The dataset snapshot is dated 2026-11-30 (Tranco lists `648JX` and, with
+subdomains, `8PN2V`; Phishing.Database commit `12a20bf`; ExtraHop LFS object
+`536c329`). It is recorded in `snapshots/2026-11-30.json`; changing the snapshot
+changes the numbers.
 
 ## Main limits
 
@@ -131,6 +134,7 @@ subdomains, `Y82QG`). Changing the feeds changes the numbers.
 
 ## Documentation
 
+- `snapshots/README.md` — pinned sources, descriptor format and rotation.
 - `docs/architecture.md` — components and data flow.
 - `docs/data_audit.md` — sources, hashes, row counts, terms and blockers.
 - `docs/decisions.md` — assumptions and deviations from the handout.
@@ -139,11 +143,11 @@ subdomains, `Y82QG`). Changing the feeds changes the numbers.
 
 ## Attribution
 
-Benign domains: [Tranco](https://tranco-list.eu/) list `PY4VJ`; benign hosts for
-the phishing models: Tranco list `Y82QG` (subdomains kept).
+Benign domains: [Tranco](https://tranco-list.eu/) list `648JX`; benign hosts for
+the phishing models: Tranco list `8PN2V` (subdomains kept).
 Phishing data: [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database)
-and the [OpenPhish community feed](https://openphish.com/) (academic use; not
-redistributed). External DGA test data:
+at commit `12a20bf8dd2b7e78d9d38fc12b3e5c970f79d1a7`.
+External DGA test data:
 [ExtraHop DGA Detection Training Dataset](https://github.com/ExtraHop/DGA-Detection-Training-Dataset)
 (test only). Word list: [dwyl/english-words](https://github.com/dwyl/english-words)
 (The Unlicense).

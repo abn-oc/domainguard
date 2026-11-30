@@ -412,7 +412,7 @@ def test_subdomain_download_follows_main_list_date_and_keeps_provenance(tmp_path
         requested.append(request.full_url)
         return io.BytesIO(json.dumps({"list_id": "SUB1", "download": "https://x/y"}).encode())
 
-    def fake_stream(url, destination):
+    def fake_stream(url, destination, **kwargs):
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text("1,www.a.com\n", encoding="utf-8")
 

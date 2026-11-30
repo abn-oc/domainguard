@@ -1,0 +1,59 @@
+{
+  "created_utc": "2026-11-30T14:01:32.632972+00:00",
+  "description": "Pinned data sources for a reproducible DomainGuard build. Every file is downloaded from the exact version named here and checked against the listed size and SHA-256. Nothing in this file is raw data.",
+  "schema_version": 1,
+  "snapshot": "2026-11-30",
+  "sources": {
+    "extrahop": {
+      "commit": "aa208020259c6a4e7b9aa838ebd7b48ad6f4a3a3",
+      "hash_note": "lfs_oid is the SHA-256 of the .gz object; sha256 and row_count describe the decompressed bytes.",
+      "lfs_oid": "536c3292c95f405219ee6851fc89d4cb6c36406fe2c0bb89a950bce22aa5d8ab",
+      "lfs_size": 170860023,
+      "pointer_filename": "dga-training-data-encoded.json.gz",
+      "pointer_url": "https://raw.githubusercontent.com/ExtraHop/DGA-Detection-Training-Dataset/aa208020259c6a4e7b9aa838ebd7b48ad6f4a3a3/dga-training-data-encoded.json.gz",
+      "repo": "ExtraHop/DGA-Detection-Training-Dataset",
+      "row_count": 16246011,
+      "sha256": "05014290af5dfcdba78a07ac755f7394d46c10b71893ba2fcfe078e16b244235"
+    },
+    "phishing_db_domains": {
+      "commit": "12a20bf8dd2b7e78d9d38fc12b3e5c970f79d1a7",
+      "last_commit_utc": "2026-10-02T15:30:28Z",
+      "repo": "Phishing-Database/Phishing.Database",
+      "sha256": "70c6c2e24e6b3484e7ace27b079723e55937bc1f4cbd98bea38a472ec8e37326",
+      "size_bytes": 11023128,
+      "url": "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/12a20bf8dd2b7e78d9d38fc12b3e5c970f79d1a7/phishing-domains-ACTIVE.txt"
+    },
+    "phishing_db_links": {
+      "commit": "12a20bf8dd2b7e78d9d38fc12b3e5c970f79d1a7",
+      "last_commit_utc": "2025-12-22T20:39:14Z",
+      "repo": "Phishing-Database/Phishing.Database",
+      "sha256": "be4a179b3ac92b7135595b459c2c9867fe681c12209489dd99517db8407a67c6",
+      "size_bytes": 65823890,
+      "url": "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/12a20bf8dd2b7e78d9d38fc12b3e5c970f79d1a7/phishing-links-ACTIVE.txt"
+    },
+    "tranco": {
+      "created_on": "2026-11-29T22:00:01.887327",
+      "list_id": "648JX",
+      "metadata_url": "https://tranco-list.eu/api/lists/id/648JX",
+      "sha256": "9e8b238469ab18bba384b1c661cdc0c4f3ab4a898e0fd02ca39ace5a2b948a71",
+      "size_bytes": 22693205,
+      "url": "https://tranco-list.eu/download/648JX/1000000"
+    },
+    "tranco_subdomains": {
+      "created_on": "2026-11-29T22:00:02.002968",
+      "list_id": "8PN2V",
+      "metadata_url": "https://tranco-list.eu/api/lists/id/8PN2V",
+      "sha256": "88b2baa9e157046cff4352bada0e88176f60f3157276511c3e54e74b153b684e",
+      "size_bytes": 25814597,
+      "url": "https://tranco-list.eu/download/8PN2V/1000000"
+    },
+    "wordlist": {
+      "commit": "20f5cc9b3f0ccc8ce45d814c532b7c2031bba31c",
+      "hash_note": "SHA-256 of the bytes after CRLF -> LF normalisation.",
+      "repo": "dwyl/english-words",
+      "sha256": "643c7f71d5caee9806be56f5ed83ba36e2246a06a04bcf4aaa0576790bb90d66",
+      "size_bytes": 4234910,
+      "url": "https://raw.githubusercontent.com/dwyl/english-words/20f5cc9b3f0ccc8ce45d814c532b7c2031bba31c/words_alpha.txt"
+    }
+  }
+}

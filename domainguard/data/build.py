@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import sys
 from collections import defaultdict
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from .. import config
 from ..dga.generators import generate_all
 from ..features import is_free_hosting
 from ..normalize import normalize
+from .snapshot import SnapshotError, describe, load_snapshot, resolve_path, verify_raw
 
 SPLITS = ("train", "val", "test")
 SPLIT_FRACTIONS = (0.70, 0.15, 0.15)
@@ -135,8 +137,14 @@ def _sample(rows: list, n: int, seed: int) -> list:
 
 
 def build(n_per_class: int = config.N_PER_CLASS, seed: int = config.SEED,
-          smoke: bool = False) -> dict:
-    """Build all processed splits and return build metadata."""
+          smoke: bool = False, snapshot: dict | None = None,
+          snapshot_path: Path | None = None) -> dict:
+    """Build all processed splits and return build metadata.
+
+    When ``snapshot`` is given, every raw file and manifest entry is checked
+    against it before any row is read. The CLI always passes a snapshot, so an
+    ordinary build cannot silently use data from a different day.
+    """
     config.PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
     if smoke:
         n_per_class = min(n_per_class, 300)
@@ -146,6 +154,17 @@ def build(n_per_class: int = config.N_PER_CLASS, seed: int = config.SEED,
 
     manifest_path = config.MANIFEST_PATH
     manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
+    verification = None
+    if snapshot is not None:
+        try:
+            verification = verify_raw(
+                snapshot, config.RAW_DIR, manifest,
+                source=snapshot_path or f"snapshot {snapshot['snapshot']}",
+            )
+        except SnapshotError as exc:
+            raise SnapshotError(f"raw data does not match the pinned snapshot: {exc}") from exc
+        print(f"  verified {len(verification)} sources against snapshot "
+              f"{snapshot['snapshot']}")
     tranco_file = config.RAW_DIR / "tranco.csv"
     if not tranco_file.exists():
         raise FileNotFoundError("Tranco data missing; run data/download.py --tranco first")
@@ -164,8 +183,7 @@ def build(n_per_class: int = config.N_PER_CLASS, seed: int = config.SEED,
 
     # ---- Phishing side -------------------------------------------------
     link_paths = [config.RAW_DIR / "phishing-links-ACTIVE.txt",
-                  config.RAW_DIR / "phishing-domains-ACTIVE.txt",
-                  config.RAW_DIR / "openphish-feed.txt"]
+                  config.RAW_DIR / "phishing-domains-ACTIVE.txt"]
     phish_rows, phish_dupes = load_phishing_links(link_paths, line_limit)
     before = len(phish_rows)
     phish_rows = [row for row in phish_rows
@@ -218,8 +236,14 @@ def build(n_per_class: int = config.N_PER_CLASS, seed: int = config.SEED,
         "phishing_free_host_rows": free_host_count,
         "dga_generated_rows": len(generated),
         "dga_collisions_discarded": collisions,
+        "snapshot": None,
+        "raw_verification": verification,
         "actual_sizes": {},
     }
+    if snapshot is not None:
+        meta["snapshot"] = describe(
+            snapshot_path or resolve_path(None), snapshot
+        )
 
     for split in SPLITS:
         phish = _sample(phish_split[split], n_per_class, seed)
@@ -271,8 +295,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--n-per-class", type=int, default=config.N_PER_CLASS)
     parser.add_argument("--seed", type=int, default=config.SEED)
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--snapshot", metavar="PATH",
+                        help="pinned descriptor (default: the newest file in snapshots/)")
     args = parser.parse_args(argv)
-    build(args.n_per_class, args.seed, args.smoke)
+    try:
+        snapshot_path = resolve_path(args.snapshot)
+        snapshot = load_snapshot(snapshot_path)
+    except SnapshotError as exc:
+        parser.error(str(exc))
+    try:
+        build(args.n_per_class, args.seed, args.smoke, snapshot=snapshot,
+              snapshot_path=snapshot_path)
+    except SnapshotError as exc:
+        print(f"BUILD FAILED: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 

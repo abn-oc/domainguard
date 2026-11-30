@@ -581,10 +581,16 @@ def main(argv: list[str] | None = None) -> int:
         md_table(["Item", "Value"], [
             ["Git commit", _git_hash()],
             ["Data manifest SHA-256", models._manifest_hash()],
-            ["Tranco list ID", build_meta.get("tranco_list_id")],
+            ["Data snapshot", (build_meta.get("snapshot") or {}).get("name", "not recorded")],
+            ["Snapshot descriptor SHA-256",
+             (build_meta.get("snapshot") or {}).get("sha256", "not recorded")],
+            ["Tranco list IDs", ", ".join(
+                f"{build_meta.get('tranco_list_id')} / "
+                f"{build_meta.get('tranco_subdomains_list_id')}")],
             ["Manifest download dates", ", ".join(
                 f"{k}: {v['downloaded_utc'][:10]}" for k, v in sorted(manifest.items())
-                if k in {"tranco", "phishing_db_links", "phishing_db_domains", "openphish", "extrahop"}
+                if k in {"tranco", "tranco_subdomains", "phishing_db_links",
+                         "phishing_db_domains", "extrahop"}
             )],
             ["Python", platform.python_version()],
             ["scikit-learn", sklearn.__version__],

@@ -23,12 +23,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--skip-download", action="store_true")
     parser.add_argument("--n-per-class", type=int, default=None)
+    parser.add_argument("--snapshot", metavar="PATH",
+                        help="pinned descriptor (default: the newest file in snapshots/)")
     args = parser.parse_args(argv)
 
     started = time.time()
+    snapshot_args = ["--snapshot", args.snapshot] if args.snapshot else []
     if not args.skip_download:
-        _run("domainguard.data.download", "--all")
-    build_args = []
+        _run("domainguard.data.download", "--all", *snapshot_args)
+    build_args = list(snapshot_args)
     if args.smoke:
         build_args.append("--smoke")
     if args.n_per_class:

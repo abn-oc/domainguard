@@ -53,6 +53,19 @@ def _manifest_hash() -> str:
     return hashlib.sha256(config.MANIFEST_PATH.read_bytes()).hexdigest()
 
 
+def _snapshot_info() -> dict | None:
+    """The snapshot recorded by the build that produced the processed splits."""
+    path = config.PROCESSED_DIR / "build_meta.json"
+    if not path.exists():
+        return None
+    try:
+        meta = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    snapshot = meta.get("snapshot")
+    return snapshot if isinstance(snapshot, dict) else None
+
+
 def _model_path(name: str, seed: int) -> Path:
     return config.MODELS_DIR / f"{name}_seed{seed}.joblib"
 
@@ -232,6 +245,7 @@ def train_model(name: str, seed: int = config.SEED,
         "hyperparameters": params,
         "seed": seed,
         "data_manifest_hash": _manifest_hash(),
+        "data_snapshot": _snapshot_info(),
         "sklearn_version": sklearn.__version__,
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "train_rows": len(train_df),

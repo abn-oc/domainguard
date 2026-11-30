@@ -22,6 +22,7 @@ PROCESSED_DIR = DATA_DIR / "processed"
 MODELS_DIR = DATA_DIR / "models"
 SIM_DIR = DATA_DIR / "sim"
 MANIFEST_PATH = DATA_DIR / "manifest.json"
+SNAPSHOT_DIR = ROOT / "snapshots"
 RESULTS_DIR = ROOT / "docs"
 FIGURES_DIR = RESULTS_DIR / "figures"
 SAMPLES_DIR = ROOT / "samples"
@@ -86,8 +87,6 @@ PHISHING_DB_DOMAINS_URL = (
     "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/"
     "master/phishing-domains-ACTIVE.txt"
 )
-OPENPHISH_FEED_URL = "https://openphish.com/feed.txt"
-OPENPHISH_TERMS_URL = "https://www.openphish.com/terms.html"
 EXTRAHOP_URL = (
     "https://media.githubusercontent.com/media/ExtraHop/"
     "DGA-Detection-Training-Dataset/main/dga-training-data-encoded-v3.json.gz"

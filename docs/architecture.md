@@ -6,8 +6,10 @@ DNS, HTTP or WHOIS lookup is performed on submitted strings.
 
 ```mermaid
 flowchart LR
-    A[Public data sources] --> B[data/download.py<br/>manifest + hashes]
-    B --> C[data/build.py<br/>clean, dedupe, group split]
+    S[snapshots/YYYY-MM-DD.json<br/>committed pins] --> A[Public data sources]
+    A --> B[data/download.py<br/>pinned download + manifest]
+    S --> C
+    B --> C[data/build.py<br/>verify, clean, dedupe, group split]
     C --> D[features.py + ngram.py<br/>named feature groups]
     D --> E[models.py<br/>3 random forests]
     E --> F[thresholds.py<br/>benign validation FPR]
@@ -31,8 +33,9 @@ flowchart LR
 | `thresholds.py` | 1% and 0.1% FPR thresholds chosen on benign validation scores; flag when `score >= threshold`. |
 | `dga/generators.py` | Five output-shape families, seeded and collision-checked against benign data. |
 | `dga/evasion_generators.py` | Evaluation-only string recipes. |
-| `data/download.py` | Idempotent source downloads with a manifest (URL, time, size, SHA-256, rows, commit dates). |
-| `data/build.py` | Cleaning, Tranco overlap removal, free-host flags, grouped 70/15/15 splits. |
+| `data/snapshot.py` | Load, validate and verify a committed snapshot descriptor. |
+| `data/download.py` | Idempotent, snapshot-pinned downloads with a manifest (URL, time, size, SHA-256, rows, commit SHAs). |
+| `data/build.py` | Raw-data verification, cleaning, Tranco overlap removal, free-host flags, grouped 70/15/15 splits. |
 | `data/simulate_dns.py` | Labelled Zeek TSV log built only from held-out test hostnames and DGA names. |
 | `scanner/` | Streaming Zeek TSV/JSON and CSV parsers; hostname scoring and client ranking with a minimum-evidence rule. |
 | `web/` | Two-page Flask demo with CSRF tokens and a 20 MB upload cap. |
@@ -49,6 +52,9 @@ flowchart LR
 
 - Model files are verified against their sidecar on load, and file writes in
   `models` and `download` are atomic.
+- The snapshot descriptor is committed; raw data and models are not. The
+  downloader never follows `latest`/`master`, and the builder re-hashes
+  `data/raw` before it reads a single row.
 
 - Benign rows for the phishing models are hostnames from the Tranco list that
   keeps subdomains. The DGA benign side uses labels from the main Tranco list.

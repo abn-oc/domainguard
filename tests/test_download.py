@@ -82,6 +82,7 @@ def data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
     monkeypatch.setattr(config, "RAW_DIR", tmp_path / "data" / "raw")
     monkeypatch.setattr(config, "MANIFEST_PATH", tmp_path / "data" / "manifest.json")
+    monkeypatch.setattr(config, "SNAPSHOT_DIR", tmp_path / "snapshots")
     return tmp_path
 
 
@@ -159,7 +160,6 @@ SOURCES = [
     ("tranco", "tranco.csv", download.download_tranco, False),
     ("tranco_subdomains", "tranco-subdomains.csv", download.download_tranco_subdomains, False),
     ("phishing_db_links", "phishing-links-ACTIVE.txt", download.download_phishing_db, False),
-    ("openphish", "openphish-feed.txt", download.download_openphish, False),
     ("extrahop", "extrahop.json.gz", download.download_extrahop, True),
 ]
 
@@ -191,6 +191,40 @@ def _seed_all():
 def _block_downloads(monkeypatch):
     monkeypatch.setattr(download, "urlopen", _no_network)
     monkeypatch.setattr(requests, "post", _no_network)
+
+
+def _snapshot_doc(**overrides) -> dict:
+    """A structurally valid descriptor; only the sources under test matter."""
+    zeros = "0" * 64
+    tranco = {"list_id": "PY4VJ", "url": PY4VJ_META["download"],
+              "size_bytes": 1, "sha256": zeros,
+              "created_on": PY4VJ_META["created_on"]}
+    phishing = {"repo": "Phishing-Database/Phishing.Database",
+                "commit": "a" * 40, "url": "https://x/p.txt",
+                "size_bytes": 1, "sha256": zeros}
+    extrahop = {"repo": "ExtraHop/DGA-Detection-Training-Dataset",
+                "commit": "b" * 40, "pointer_url": "https://x/pointer",
+                "lfs_oid": zeros, "lfs_size": 1, "sha256": zeros,
+                "row_count": 1}
+    wordlist = {"repo": "dwyl/english-words", "commit": "c" * 40,
+                "url": "https://x/words.txt", "sha256": zeros}
+    sources = {
+        "tranco": dict(tranco),
+        "tranco_subdomains": {**tranco, "list_id": "Y82QG"},
+        "phishing_db_links": dict(phishing),
+        "phishing_db_domains": dict(phishing),
+        "extrahop": extrahop,
+        "wordlist": wordlist,
+    }
+    sources.update(overrides)
+    return {"schema_version": 1, "snapshot": "test", "sources": sources}
+
+
+def _write_snapshot(root, doc: dict):
+    path = root / "snapshots" / "2026-11-30.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return path
 
 
 @pytest.mark.parametrize("name,filename,function,compressed", SOURCES)
@@ -242,25 +276,42 @@ def test_existing_file_without_manifest_entry_raises(
 
 
 def test_main_reports_a_refused_skip_as_a_failed_download(data_dir, monkeypatch, capsys):
-    path = config.RAW_DIR / "openphish-feed.txt"
+    body = b"1,example.com\n"
+    path = config.RAW_DIR / "tranco.csv"
     path.parent.mkdir(parents=True)
-    path.write_text("https://a.example/\n", encoding="utf-8")
+    path.write_bytes(body)
+    snapshot = _write_snapshot(data_dir, _snapshot_doc(tranco={
+        "list_id": "PY4VJ", "url": PY4VJ_META["download"],
+        "size_bytes": len(body), "sha256": hashlib.sha256(body).hexdigest(),
+        "created_on": PY4VJ_META["created_on"],
+    }))
     _block_downloads(monkeypatch)
-    assert download.main(["--openphish"]) == 1
+    assert download.main(["--tranco", "--snapshot", str(snapshot)]) == 1
     assert "use --force" in capsys.readouterr().err
 
 
-def test_force_redownloads_and_records_a_new_entry(data_dir, monkeypatch):
-    path = _seed("openphish", "openphish-feed.txt", False)
-    old = json.loads(config.MANIFEST_PATH.read_text(encoding="utf-8"))["openphish"]
-    body = b"https://new.example/\n"
-    _serve(monkeypatch, {config.OPENPHISH_FEED_URL: FakeResponse(body, {"Content-Length": str(len(body))})})
-    download.download_openphish(force=True)
-    entry = json.loads(config.MANIFEST_PATH.read_text(encoding="utf-8"))["openphish"]
-    assert path.read_bytes() == body
-    assert entry["sha256"] == hashlib.sha256(body).hexdigest()
-    assert entry["sha256"] != old["sha256"]
-    assert entry["url"] == config.OPENPHISH_FEED_URL
+def test_force_redownloads_a_pinned_wordlist_and_checks_its_hash(data_dir, monkeypatch):
+    wordlist = config.ROOT / "domainguard" / "dga" / "wordlist.txt"
+    wordlist.parent.mkdir(parents=True)
+    wordlist.write_text("old\n", encoding="utf-8")
+    body = b"apple\npear\n"
+    entry = {"repo": "dwyl/english-words", "commit": "c" * 40,
+             "url": "https://x/words.txt", "size_bytes": len(body),
+             "sha256": hashlib.sha256(body).hexdigest()}
+    _serve(monkeypatch, {entry["url"]: FakeResponse(body, {"Content-Length": str(len(body))})})
+    download.download_wordlist(force=True, entry=entry)
+    assert wordlist.read_bytes() == body
+
+
+def test_kept_wordlist_must_match_the_snapshot_pin(data_dir, monkeypatch):
+    wordlist = config.ROOT / "domainguard" / "dga" / "wordlist.txt"
+    wordlist.parent.mkdir(parents=True)
+    wordlist.write_text("old\n", encoding="utf-8")
+    _block_downloads(monkeypatch)
+    with pytest.raises(download.DownloadError, match="snapshot pins.*--force"):
+        download.download_wordlist(entry={
+            "repo": "dwyl/english-words", "commit": "c" * 40,
+            "url": "https://x/words.txt", "sha256": "0" * 64})
 
 
 # --- Tranco pinning -----------------------------------------------------------
@@ -349,21 +400,37 @@ def test_list_kind_is_read_from_the_configuration():
     download._check_pinned({"list_id": "PY4VJ"}, "PY4VJ", subdomains=False)
 
 
-def test_cli_passes_list_ids_and_rejects_bad_ones(monkeypatch):
-    calls = []
-    monkeypatch.setattr(download, "download_tranco",
-                        lambda force, prefix, list_id=None: calls.append(("main", list_id)))
-    monkeypatch.setattr(download, "download_tranco_subdomains",
-                        lambda force, list_id=None: calls.append(("sub", list_id)))
-    assert download.main(["--tranco", "--tranco-subdomains", "--tranco-list-id", "PY4VJ",
-                          "--tranco-subdomains-list-id", "Y82QG"]) == 0
-    assert calls == [("main", "PY4VJ"), ("sub", "Y82QG")]
-    for argv in (["--tranco", "--tranco-list-id", "../PY4VJ"],
-                 ["--tranco", "--tranco-list-id", "PY4VJ?x=1"],
-                 ["--tranco-subdomains", "--tranco-list-id", "PY4VJ"]):
-        with pytest.raises(SystemExit) as exit_info:
-            download.main(argv)
-        assert exit_info.value.code == 2
+def test_cli_uses_the_snapshot_and_requires_one(data_dir, monkeypatch, capsys):
+    body = b"1,example.com\n"
+    snapshot = _write_snapshot(data_dir, _snapshot_doc(tranco={
+        "list_id": "PY4VJ", "url": PY4VJ_META["download"],
+        "size_bytes": len(body), "sha256": hashlib.sha256(body).hexdigest(),
+        "created_on": PY4VJ_META["created_on"],
+    }))
+    requested = []
+    _serve(monkeypatch, {
+        "https://tranco-list.eu/api/lists/id/PY4VJ": PY4VJ_META,
+        PY4VJ_META["download"]: FakeResponse(body, {"Content-Length": str(len(body))}),
+    }, requested)
+    assert download.main(["--tranco", "--snapshot", str(snapshot)]) == 0
+    manifest = download._load_manifest()
+    assert requested[0] == "https://tranco-list.eu/api/lists/id/PY4VJ"
+    assert requested[1] == PY4VJ_META["download"]
+    assert manifest["tranco"]["list_id"] == "PY4VJ"
+
+    config.SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
+    for path in config.SNAPSHOT_DIR.glob("*.json"):
+        path.unlink()
+    with pytest.raises(SystemExit) as exit_info:
+        download.main(["--tranco"])
+    assert exit_info.value.code == 2
+    assert "no snapshot descriptor" in capsys.readouterr().err
+
+    bad = _write_snapshot(data_dir, {**_snapshot_doc(), "schema_version": 99})
+    with pytest.raises(SystemExit) as exit_info:
+        download.main(["--tranco", "--snapshot", str(bad)])
+    assert exit_info.value.code == 2
+    assert "schema_version" in capsys.readouterr().err
 
 
 def test_list_id_is_validated_before_it_reaches_a_url(data_dir, monkeypatch):
@@ -372,6 +439,57 @@ def test_list_id_is_validated_before_it_reaches_a_url(data_dir, monkeypatch):
         download.download_tranco(force=True, list_id="a/b")
     with pytest.raises(ValueError, match="not a Tranco list ID"):
         download.download_tranco_subdomains(force=True, list_id="Y82QG#")
+
+
+def test_kept_file_must_match_the_snapshot_hash(data_dir, monkeypatch):
+    body = b"line one\nline two\n"
+    _seed("tranco", "tranco.csv", False, list_id="PY4VJ")
+    entry = {"list_id": "PY4VJ", "url": PY4VJ_META["download"],
+             "size_bytes": len(body), "sha256": "0" * 64,
+             "created_on": PY4VJ_META["created_on"]}
+    before = config.MANIFEST_PATH.read_bytes()
+    _block_downloads(monkeypatch)
+    with pytest.raises(download.DownloadError, match="snapshot pins.*--force"):
+        download.download_tranco(entry=entry)
+    assert config.MANIFEST_PATH.read_bytes() == before
+
+
+def test_phishing_download_uses_the_snapshot_commit(data_dir, monkeypatch):
+    commit = "d" * 40
+    links = f"https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/{commit}/phishing-links-ACTIVE.txt"
+    domains = f"https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/{commit}/phishing-domains-ACTIVE.txt"
+    bodies = {links: b"http://a.example/\n", domains: b"a.example\n"}
+    requested = []
+    _serve(monkeypatch, {
+        url: FakeResponse(body, {"Content-Length": str(len(body))})
+        for url, body in bodies.items()
+    }, requested)
+    spawn = lambda url: {"repo": "Phishing-Database/Phishing.Database",
+                         "commit": commit, "url": url,
+                         "size_bytes": len(bodies[url]),
+                         "sha256": hashlib.sha256(bodies[url]).hexdigest()}
+    download.download_phishing_db(entries={
+        "phishing_db_links": spawn(links),
+        "phishing_db_domains": spawn(domains),
+    })
+    manifest = download._load_manifest()
+    assert requested == [links, domains]
+    assert manifest["phishing_db_links"]["commit"] == commit
+    assert manifest["phishing_db_domains"]["commit"] == commit
+
+
+def test_extrahop_pointer_must_match_the_snapshot(data_dir, monkeypatch):
+    served = gzip.compress(b"tampered\n")
+    oid = hashlib.sha256(served).hexdigest()
+    pointer = f"version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {len(served)}\n"
+    entry = {"repo": "ExtraHop/DGA-Detection-Training-Dataset",
+             "commit": "e" * 40, "pointer_url": "https://x/pointer",
+             "lfs_oid": "0" * 64, "lfs_size": len(served),
+             "sha256": hashlib.sha256(b"tampered\n").hexdigest(), "row_count": 1}
+    _serve(monkeypatch, {entry["pointer_url"]: pointer.encode()})
+    with pytest.raises(download.DownloadError, match="snapshot pins"):
+        download.download_extrahop(entry=entry)
+    assert not config.MANIFEST_PATH.exists()
 
 
 # --- ExtraHop Git LFS ---------------------------------------------------------
