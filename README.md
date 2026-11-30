@@ -21,9 +21,10 @@ under no formal licence (the repository deliberately has no LICENSE file).
 
 ## Install
 
-The project was built and tested on Python 3.14.7 (Python 3.11 was not available
-in the build environment; see `docs/decisions.md`). The current results were
-produced on Python 3.14.7 on Windows.
+The project requires Python 3.14 and was built and tested on Python 3.14.7
+(Python 3.11 was not available in the build environment; see
+`docs/decisions.md`). The current results were produced on Python 3.14.7 on
+Windows. `.python-version` records the tested minor version.
 
 The commands below use Windows paths. On Linux or macOS, replace
 `.venv\Scripts\python.exe` with `.venv/bin/python`.
@@ -137,6 +138,8 @@ changes the numbers.
 ## Documentation
 
 - `snapshots/README.md` — pinned sources, descriptor format and rotation.
+- `docs/reproducibility.md` — clean rebuild, network requirements, expected
+  checkpoints, failure recovery and verification.
 - `docs/architecture.md` — components and data flow.
 - `docs/data_audit.md` — sources, hashes, row counts, terms and blockers.
 - `docs/decisions.md` — assumptions and deviations from the handout.
