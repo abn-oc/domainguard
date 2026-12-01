@@ -1,33 +1,128 @@
 {% extends "base.html" %}
 {% block title %}Scan a DNS log — DomainGuard{% endblock %}
 {% block content %}
-<h1>Scan a DNS log</h1>
-<form method="post" enctype="multipart/form-data">
+<p class="lead">Scan a local DNS query log for devices contacting suspicious or random-looking domains.</p>
+
+<form class="scan-form" method="post" action="{{ url_for('scan_upload') }}" enctype="multipart/form-data">
   <input type="hidden" name="csrf_token" value="{{ token }}">
-  <label for="log">Zeek TSV, Zeek JSON lines or CSV (max 20 MB)</label>
+  <label class="field-label" for="log">Zeek TSV, Zeek JSON lines, or CSV (max 20 MB)</label>
   <input id="log" type="file" name="log" accept=".log,.txt,.csv,.json">
-  <button type="submit">Scan</button>
+  <div class="form-actions">
+    <button type="submit" id="scan-submit">Scan</button>
+  </div>
 </form>
-<p><a href="{{ url_for('scan_sample') }}">Load the committed sample log</a></p>
-{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+<p class="sample-link"><a href="{{ url_for('scan_sample') }}">Load the committed sample log</a></p>
+
+{% if error %}
+<div class="error-block" role="alert">
+  <p class="error">{{ error }}</p>
+</div>
+{% endif %}
+
 {% if report %}
-<section>
-  <h2>Ranked clients</h2>
-  <p>Input: {{ report.input_file }} — {{ report.total_clients }} clients —
-     {{ report.malformed_lines }} malformed lines</p>
-  <table>
-    <tr><th>Client</th><th>Flagged domains</th><th>Flagged queries</th>
-        <th>Share</th><th>NXDOMAIN rate (display only)</th></tr>
-    {% for row in report.ranked_clients %}
-    <tr><td>{{ row.client }}</td><td>{{ row.flagged_domains }}</td>
-        <td>{{ row.flagged_queries }}</td><td>{{ '%.3f'|format(row.flagged_share) }}</td>
-        <td>{{ '%.3f'|format(row.nxdomain_rate) }}</td></tr>
-    {% endfor %}
-  </table>
-  <h3>Flagged domains</h3>
-  <p>{{ report.flagged_domains|join(', ') if report.flagged_domains else 'none' }}</p>
-  <h3>Hostnames flagged by the phishing model</h3>
-  <p>{{ report.flagged_hosts|join(', ') if report.flagged_hosts else 'none' }}</p>
+  {% set has_ranked = (report.ranked_clients | length) > 0 %}
+  {% set has_flags = (report.flagged_domains | length) > 0 or (report.flagged_hosts | length) > 0 %}
+  {% set ranked_count = report.ranked_clients | length %}
+  {% set flagged_count = report.flagged_domains | length %}
+
+<section class="result-block scan-report" aria-live="polite">
+  <div class="status-header">
+    <p class="status-line{% if has_ranked or has_flags %} is-flagged{% endif %}">
+      {% if has_ranked %}
+        Suspicious activity found.
+      {% elif has_flags %}
+        A few suspicious domains found.
+      {% else %}
+        No suspicious domains found.
+      {% endif %}
+    </p>
+    <svg class="status-underline" viewBox="0 0 100 2" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+      <line x1="0" y1="1" x2="100" y2="1" pathLength="1" />
+    </svg>
+  </div>
+
+  <p class="reason-line">
+    {% if has_ranked %}
+      {{ ranked_count }} {{ 'device' if ranked_count == 1 else 'devices' }} looked up at least {{ report.min_flags }} suspicious domains. Start with the top row in the table below.
+    {% elif has_flags %}
+      {{ flagged_count }} {{ 'domain' if flagged_count == 1 else 'domains' }} looked suspicious, though no single device reached {{ report.min_flags }} different flagged domains.
+    {% else %}
+      None of the website names in this log crossed either detection threshold.
+    {% endif %}
+  </p>
+
+  <p class="scan-meta">
+    Input: <span class="mono">{{ report.input_file }}</span>
+    &middot; <span class="mono">{{ report.total_clients }}</span> clients
+    &middot; <span class="mono">{{ report.malformed_lines }}</span> malformed lines
+  </p>
+
+  <section class="details-section">
+    <h2>Ranked clients</h2>
+    <p class="scan-guide">
+      Each row is a device on the network that looked up at least <span class="mono">{{ report.min_flags }}</span> suspicious domains, sorted from highest concern to lowest.
+    </p>
+
+    {% if report.ranked_clients %}
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th scope="col">Client</th>
+            <th scope="col" class="num">Flagged domains</th>
+            <th scope="col" class="num">Flagged queries</th>
+            <th scope="col" class="num">Share</th>
+            <th scope="col" class="num">NXDOMAIN rate <span class="th-note">(display only)</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in report.ranked_clients %}
+          <tr>
+            <td class="mono">{{ row.client }}</td>
+            <td class="mono num">{{ row.flagged_domains }}</td>
+            <td class="mono num">{{ row.flagged_queries }}</td>
+            <td class="mono num">{{ '%.3f'|format(row.flagged_share) }}</td>
+            <td class="mono num">{{ '%.3f'|format(row.nxdomain_rate) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="empty-note">No client reached <span class="mono">{{ report.min_flags }}</span> flagged domains (checked <span class="mono">{{ report.total_clients }}</span> clients).</p>
+    {% endif %}
+
+    <div class="report-subsection">
+      <h3>Flagged domains</h3>
+      <p class="subsection-note">All domains flagged anywhere in the log for looking like phishing or randomly generated malware names (shows <span class="mono">none</span> if the log looks clean):</p>
+      <p class="mono-list">{{ report.flagged_domains|join(', ') if report.flagged_domains else 'none' }}</p>
+    </div>
+
+    <div class="report-subsection">
+      <h3>Hostnames flagged by the phishing model</h3>
+      <p class="subsection-note">Specific full web addresses flagged for mimicking login pages or trusted brands:</p>
+      <p class="mono-list">{{ report.flagged_hosts|join(', ') if report.flagged_hosts else 'none' }}</p>
+    </div>
+  </section>
 </section>
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var form = document.querySelector('.scan-form');
+  var button = document.getElementById('scan-submit');
+  if (!form || !button) return;
+  form.addEventListener('submit', function () {
+    button.disabled = true;
+    button.textContent = 'Scanning\u2026';
+  });
+  window.addEventListener('pageshow', function () {
+    button.disabled = false;
+    button.textContent = 'Scan';
+  });
+})();
+</script>
 {% endblock %}

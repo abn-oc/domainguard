@@ -1,40 +1,188 @@
 {% extends "base.html" %}
 {% block title %}Check a URL — DomainGuard{% endblock %}
 {% block content %}
-<h1>Check a URL or domain</h1>
-<form method="post">
+<p class="lead">Text-only detector for phishing URLs and random-looking domains. Nothing is fetched from the network.</p>
+
+<form class="check-form" method="post" action="{{ url_for('check') }}">
   <input type="hidden" name="csrf_token" value="{{ token }}">
-  <label for="value">URL or domain</label>
-  <input id="value" name="value" size="60" value="{{ submitted }}" placeholder="hxxps://example[.]com/login">
-  <button type="submit">Check</button>
+  <label class="field-label" for="value">URL or domain</label>
+  <input
+    id="value"
+    name="value"
+    type="text"
+    value="{{ submitted }}"
+    placeholder="paypal-login.example"
+    autofocus
+    autocomplete="off"
+    autocorrect="off"
+    autocapitalize="off"
+    spellcheck="false"
+  >
+  <div class="form-actions">
+    <button type="submit" id="check-submit">Check</button>
+  </div>
 </form>
-{% if error %}<p class="error">{{ error }}</p><p>Submitted: {{ submitted }}</p>{% endif %}
+
+{% if error %}
+<div class="error-block" role="alert">
+  <p class="error">{{ error }}</p>
+  {% if submitted %}
+  <p class="error-submitted">Submitted: <span class="mono">{{ submitted }}</span></p>
+  {% endif %}
+</div>
+{% endif %}
+
 {% if result %}
-<section>
-  <h2>Result</h2>
-  <table>
-    <tr><th>Input (defanged)</th><td>{{ result.input }}</td></tr>
-    <tr><th>Host (defanged)</th><td>{{ result.host }}</td></tr>
-    <tr><th>Registered domain</th><td>{{ result.registered_domain }}</td></tr>
-    <tr><th>Second-level label</th><td>{{ result.sld_label }}</td></tr>
-  </table>
-  <table>
-    <tr><th>Model</th><th>Verdict</th><th>Score</th><th>Threshold</th></tr>
-    {% for verdict in result.verdicts %}
-    <tr>
-      <td>{{ verdict.name }}</td>
-      <td class="{{ 'flagged' if verdict.flagged else 'benign' }}">{{ 'FLAGGED' if verdict.flagged else 'benign' }}</td>
-      <td>{{ verdict.score }}</td><td>{{ verdict.threshold }}</td>
-    </tr>
-    {% endfor %}
-  </table>
-  <h3>Top contributing features</h3>
-  <table>
-    <tr><th>Feature</th><th>Value</th></tr>
-    {% for feature, value in result.features %}
-    <tr><td>{{ feature }}</td><td>{{ '%.2f'|format(value) }}</td></tr>
-    {% endfor %}
-  </table>
+  {% set flagged_verdicts = result.verdicts | selectattr('flagged') | list %}
+  {% set is_flagged = (flagged_verdicts | length) > 0 %}
+  {% set phish = (result.verdicts | selectattr('name', 'equalto', 'phish_host') | list | first) %}
+  {% set dga = (result.verdicts | selectattr('name', 'equalto', 'dga') | list | first) %}
+
+<section class="result-block" aria-live="polite">
+  <div class="status-header">
+    <div class="status-row">
+      <h1 class="status-line{% if is_flagged %} is-flagged{% endif %}">
+        {{ 'Flagged as suspicious.' if is_flagged else 'Likely harmless.' }}
+      </h1>
+      {% if is_flagged %}
+      <svg class="sprung-trap" viewBox="0 0 64 40" width="54" height="34" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Trap sprung: flagged result">
+        <defs>
+          <pattern id="sprung-hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(40)">
+            <line x1="0" y1="0" x2="0" y2="4" stroke="#1f3a5f" stroke-width="0.5" stroke-opacity="0.35" />
+          </pattern>
+        </defs>
+        <g stroke="#1f3a5f" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="6,29 12,23 56,23 50,29" fill="url(#sprung-hatch)" stroke-width="1" />
+          <polygon points="6,29 50,29 50,34 6,34" fill="url(#sprung-hatch)" stroke-width="1" />
+          <polygon points="50,29 56,23 56,28 50,34" stroke-width="0.95" />
+          <ellipse cx="32" cy="24" rx="2.6" ry="3.5" stroke-width="0.85" />
+          <ellipse cx="35" cy="24" rx="2.6" ry="3.5" stroke-width="0.85" />
+          <path d="M32 22 C24 19, 14 20, 10 24 C8 26, 12 28, 20 27 L33 25" stroke-width="1.2" />
+          <line x1="35" y1="22" x2="49" y2="10" stroke-width="0.95" />
+          <line x1="13" y1="15" x2="15" y2="19" stroke-width="0.75" />
+          <line x1="19" y1="13" x2="20" y2="17" stroke-width="0.75" />
+          <line x1="8" y1="18" x2="11" y2="20" stroke-width="0.75" />
+        </g>
+      </svg>
+      {% endif %}
+    </div>
+    <svg class="status-underline" viewBox="0 0 100 2" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+      <line x1="0" y1="1" x2="100" y2="1" pathLength="1" />
+    </svg>
+  </div>
+
+  <p class="reason-line">
+    {% if (flagged_verdicts | length) == (result.verdicts | length) and (result.verdicts | length) > 1 %}
+      Both the phishing model and the random-name model scored this input at or above their thresholds.
+    {% elif phish and phish.flagged %}
+      The phishing model scored this host at or above its threshold.
+    {% elif dga and dga.flagged %}
+      The random-name model scored this second-level label at or above its threshold.
+    {% elif is_flagged %}
+      A detection model scored this input at or above its threshold.
+    {% else %}
+      Both models scored this input below their thresholds.
+    {% endif %}
+  </p>
+
+  <section class="details-section">
+    <h2>Technical details</h2>
+    <div class="table-scroll">
+      <table class="data-table data-table--compact">
+        <thead>
+          <tr>
+            <th scope="col">Field</th>
+            <th scope="col">Value</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Input (defanged)</td>
+            <td class="mono break-cell">{{ result.input }}</td>
+          </tr>
+          <tr>
+            <td>Host (defanged)</td>
+            <td class="mono break-cell">{{ result.host }}</td>
+          </tr>
+          <tr>
+            <td>Registered domain</td>
+            <td class="mono break-cell">{{ result.registered_domain }}</td>
+          </tr>
+          <tr>
+            <td>Second-level label</td>
+            <td class="mono break-cell">{{ result.sld_label }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Models</h3>
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th scope="col">Model</th>
+            <th scope="col">Identifier</th>
+            <th scope="col">Verdict</th>
+            <th scope="col" class="num">Score</th>
+            <th scope="col" class="num">Threshold</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for verdict in result.verdicts %}
+          {% set model_label = 'Phishing (host)' if verdict.name == 'phish_host' else ('Random-name (DGA)' if verdict.name == 'dga' else verdict.name) %}
+          <tr>
+            <td>{{ model_label }}</td>
+            <td class="mono">{{ verdict.name }}</td>
+            <td class="mono {{ 'verdict-flagged' if verdict.flagged else 'verdict-harmless' }}">{{ 'FLAGGED' if verdict.flagged else 'harmless' }}</td>
+            <td class="mono num">{{ verdict.score }}</td>
+            <td class="mono num">{{ verdict.threshold }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% if result.features %}
+    <h3>Top contributing features</h3>
+    <div class="table-scroll">
+      <table class="data-table data-table--compact">
+        <thead>
+          <tr>
+            <th scope="col">Feature</th>
+            <th scope="col" class="num">Value</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for feature, value in result.features %}
+          <tr>
+            <td class="mono">{{ feature }}</td>
+            <td class="mono num">{{ '%.2f'|format(value) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </section>
 </section>
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var form = document.querySelector('.check-form');
+  var button = document.getElementById('check-submit');
+  if (!form || !button) return;
+  form.addEventListener('submit', function () {
+    button.disabled = true;
+    button.textContent = 'Checking\u2026';
+  });
+  window.addEventListener('pageshow', function () {
+    button.disabled = false;
+    button.textContent = 'Check';
+  });
+})();
+</script>
 {% endblock %}
