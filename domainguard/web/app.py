@@ -105,14 +105,6 @@ def create_app() -> Flask:
             report = scan_log(path)
         return render_template("scan.html", token=_csrf_token(), report=report, error=None)
 
-    @app.get("/scan/sample")
-    def scan_sample():
-        if not config.SAMPLE_LOG.exists():
-            return render_template("scan.html", token=_csrf_token(), report=None,
-                                   error="Sample log is missing; run domainguard simulate --sample."), 404
-        report = scan_log(config.SAMPLE_LOG)
-        return render_template("scan.html", token=_csrf_token(), report=report, error=None)
-
     return app
 
 

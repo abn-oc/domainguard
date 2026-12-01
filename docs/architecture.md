@@ -71,3 +71,35 @@ flowchart LR
   feature, not part of ranking, and not part of any accuracy number.
 - Uploaded DNS logs are processed in a temporary directory that is removed
   before the response is returned.
+
+## Design rationale (architecture, features, metrics)
+
+- **Text-only, zero-network scoring:** Scoring never performs DNS lookups, HTTP
+  fetches, or WHOIS queries. This keeps the detector deterministic, fast to
+  audit, and safe to run on untrusted URLs or internal DNS logs without
+  leaking queries or fetching malicious payloads.
+- **Random Forests (`n_estimators=300`, `min_samples_leaf=5`,
+  `max_features="sqrt"`, `class_weight="balanced"`):** Random Forests handle
+  mixed lexical counts, ratios, entropy, and sparse character n-gram features
+  without feature scaling, resist overfitting on tabular data via
+  `min_samples_leaf=5`, and provide direct feature-importance inspection for
+  explaining individual verdicts.
+- **Separating `phish_host`, `phish_full`, and `dga`:**
+  - `phish_host` scores only the hostname because DNS logs only contain queried
+    hostnames (no paths or queries), and path-based features can overfit to
+    feed-collection artifacts.
+  - `phish_full` is kept as a comparison model to measure how much path/query
+    signals help—and where they introduce dataset confounds.
+  - `dga` scores only the second-level label (no TLD) so it aligns with
+    TLD-stripped external DGA benchmarks (ExtraHop) and isolates algorithmic
+    name generation from TLD priors.
+- **Lexical & character n-gram features:** Combining length, character
+  statistics (entropy, digit/vowel/symbol ratios), keyword/brand tokens,
+  subdomain structure, and character n-grams captures both human-crafted
+  phishing lookalikes and machine-generated DGA labels without external feeds.
+- **Fixed false-positive thresholds (`threshold_1pct`, `threshold_0p1pct`) and
+  prevalence-aware metrics:** In real DNS traffic, malicious domains are rare
+  compared to benign lookups. Evaluating at strict 1% and 0.1% false-positive
+  operating points—alongside PR-AUC, ROC-AUC, and prevalence-adjusted
+  precision—reflects operational alert fatigue better than balanced accuracy
+  alone.
